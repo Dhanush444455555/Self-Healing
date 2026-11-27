@@ -54,6 +54,7 @@ class WorkflowInput(BaseModel):
     intensity: str = "high"
 
 class TestCase(BaseModel):
+    __test__ = False
     test_id: str
     name: str
     test_type: str = "adversarial"  # nominal, adversarial, regression

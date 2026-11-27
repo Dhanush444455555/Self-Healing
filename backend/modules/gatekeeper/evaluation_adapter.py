@@ -226,8 +226,8 @@ class EvaluationAdapter:
                 is_mock=repair.is_mock,
             )
 
-        # Prefer Member 2's evaluation interface when integrated.
-        if self._member2 is not None:
+        # Prefer Member 2's evaluation interface when integrated, unless explicit test_command is specified.
+        if self._member2 is not None and test_command is None:
             try:
                 raw = self._member2.evaluate(
                     workspace_path=repair.isolated_workspace_path,

@@ -1,18 +1,22 @@
 """
 Aegis-Agent FastAPI Application Entrypoint.
-Multi-Agent Self-Healing Workflow & Sandbox QA Swarm.
+Multi-Agent Self-Healing Workflow & Sandbox QA Swarm powered by NVIDIA NIM & LangGraph.
 """
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from backend.api.routes import router as api_router
 from backend.core.events import event_bus
 from backend.core.config import settings
+from backend.database.connection import init_db
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Aegis-Agent: Multi-Agent AI Reliability & Self-Healing Platform"
+    description="Aegis-Agent: Multi-Agent AI Reliability & Self-Healing Platform (NVIDIA NIM & LangGraph)"
 )
+
+# Initialize database schema
+init_db()
 
 # Enable CORS for frontend connectivity
 app.add_middleware(

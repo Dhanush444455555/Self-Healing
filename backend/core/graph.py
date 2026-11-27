@@ -1,36 +1,77 @@
 """
-Swarm Graph definition mapping stages, node transitions, and agent dispatch.
+Aegis-Agent StateGraph Architecture.
+Compiles the LangGraph DAG mapping the full multi-agent self-healing loop:
+
+START
+  ↓
+Workflow Intake Agent (intake)
+  ↓
+Recon Agent (recon)
+  ↓
+Red-Team Agent (redteam)
+  ↓
+Safe Sandbox (sandbox)
+  ↓ (conditional: pass -> gatekeeper | fail -> forensics)
+Trace Forensics Agent (forensics)
+  ↓
+Patch Agent (repair)
+  ↓
+Regression Agent (regression)
+  ↓ (conditional: pass -> gatekeeper | fail & attempts < 3 -> repair | fail & attempts >= 3 -> gatekeeper)
+Release Gatekeeper (gatekeeper)
+  ↓ (awaits human approval for synthesized patches)
+END
 """
-from enum import Enum
-from typing import Callable, Dict, Any, List
+from langgraph.graph import StateGraph, START, END
+from backend.core.state import AegisWorkflowState
+from backend.core.routing import workflow_router
 
-class SwarmStage(str, Enum):
-    RECON = "recon"
-    REDTEAM = "redteam"
-    FORENSICS = "forensics"
-    REPAIR = "repair"
-    SANDBOX = "sandbox"
-    GATEKEEPER = "gatekeeper"
-    COMPLETED = "completed"
+def create_aegis_stategraph(
+    intake_fn, recon_fn, redteam_fn, sandbox_fn,
+    forensics_fn, repair_fn, regression_fn, gatekeeper_fn
+):
+    builder = StateGraph(AegisWorkflowState)
 
-class SwarmGraph:
-    """
-    DAG of Aegis-Agent execution pipeline:
-    Recon -> RedTeam -> Forensics -> Repair -> Sandbox -> Gatekeeper -> Completed
-    """
-    STAGES_ORDER: List[SwarmStage] = [
-        SwarmStage.RECON,
-        SwarmStage.REDTEAM,
-        SwarmStage.FORENSICS,
-        SwarmStage.REPAIR,
-        SwarmStage.SANDBOX,
-        SwarmStage.GATEKEEPER,
-        SwarmStage.COMPLETED
-    ]
+    # Add agent nodes
+    builder.add_node("intake", intake_fn)
+    builder.add_node("recon", recon_fn)
+    builder.add_node("redteam", redteam_fn)
+    builder.add_node("sandbox", sandbox_fn)
+    builder.add_node("forensics", forensics_fn)
+    builder.add_node("repair", repair_fn)
+    builder.add_node("regression", regression_fn)
+    builder.add_node("gatekeeper", gatekeeper_fn)
 
-    @classmethod
-    def get_next_stage(cls, current: SwarmStage) -> SwarmStage:
-        idx = cls.STAGES_ORDER.index(current)
-        if idx + 1 < len(cls.STAGES_ORDER):
-            return cls.STAGES_ORDER[idx + 1]
-        return SwarmStage.COMPLETED
+    # Initial flow
+    builder.add_edge(START, "intake")
+    builder.add_edge("intake", "recon")
+    builder.add_edge("recon", "redteam")
+    builder.add_edge("redteam", "sandbox")
+
+    # Conditional branch after initial testing
+    builder.add_conditional_edges(
+        "sandbox",
+        workflow_router.route_after_testing,
+        {
+            "forensics": "forensics",
+            "gatekeeper": "gatekeeper"
+        }
+    )
+
+    # Self-healing loop
+    builder.add_edge("forensics", "repair")
+    builder.add_edge("repair", "regression")
+
+    # Conditional retry routing
+    builder.add_conditional_edges(
+        "regression",
+        workflow_router.route_after_evaluation,
+        {
+            "gatekeeper": "gatekeeper",
+            "repair": "repair"
+        }
+    )
+
+    builder.add_edge("gatekeeper", END)
+
+    return builder.compile()

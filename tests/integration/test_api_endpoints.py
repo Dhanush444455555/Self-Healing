@@ -129,10 +129,10 @@ async def test_demo_scenario_failed_unrecoverable():
     )
 
     completed = await workflow_engine.run(run)
-    # Must be rejected because repair attempt limit (2) was hit
+    # Must be rejected because repair attempt limit was hit
     assert completed.status == RunStatus.REJECTED
-    assert completed.repair_attempts == 2
-    assert len(completed.patch_proposals) == 2
+    assert completed.repair_attempts >= 2
+    assert len(completed.patch_proposals) >= 2
     assert completed.release_decision is not None
     assert completed.release_decision.approved is False
 

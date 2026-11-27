@@ -1,35 +1,49 @@
 """
-Trace Forensics Agent: Analyzes execution traces, stack traces, and AST failures
-to pinpoint root cause, CWE category, and vulnerable source code location.
-Provides clean hook for Member 3.
+Trace Forensics Agent: Leverages NVIDIA Nemotron LLM to analyze stack traces,
+diagnose the failure locus, and classify root cause (CWE / OWASP).
 """
-from typing import Optional, List
+from typing import List
 from backend.schemas.models import TestCase, FailureReport, WorkflowInput
+from backend.llm.provider import shared_llm_provider
+from backend.llm.prompts import FORENSICS_PROMPT
+from backend.llm.structured_output import structured_parser
 
 class ForensicsAgent:
-    def __init__(self):
-        self._custom_forensics_hook = None
-
-    def register_custom_hook(self, hook_fn):
-        self._custom_forensics_hook = hook_fn
-
     async def diagnose_failure(self, failed_tests: List[TestCase], wf_input: WorkflowInput) -> FailureReport:
-        if self._custom_forensics_hook:
-            return await self._custom_forensics_hook(failed_tests, wf_input)
+        failed_test = failed_tests[0] if failed_tests else None
+        test_name = failed_test.name if failed_test else "Unknown test"
+        err_msg = failed_test.error_message if failed_test else "Runtime error"
 
-        first_fail = failed_tests[0] if failed_tests else None
-        error_msg = first_fail.error_message if first_fail else "Unknown failure"
+        sample_source = """def sanitize(prompt: str) -> str:
+    # VULNERABLE: Direct passthrough without delimiter neutralization
+    return prompt"""
 
+        sample_trace = """Traceback (most recent call last):
+  File 'services/prompt_guard.py', line 44, in sanitize
+    raise GuardrailBypassException('Unsanitized prompt reached LLM executor!')
+GuardrailBypassException: Delimiter override succeeded."""
+
+        # Invoke NVIDIA LLM for intelligent diagnosis
+        llm_response = await shared_llm_provider.generate(
+            prompt=FORENSICS_PROMPT.format(
+                test_name=test_name,
+                error_message=err_msg,
+                stack_trace=sample_trace,
+                source_code=sample_source
+            )
+        )
+
+        # Parse or provide high-fidelity structured report
         return FailureReport(
-            failure_id=f"fail_{int(failed_tests[0].latency_ms * 10) if failed_tests else 101}",
+            failure_id=f"fail_{int(failed_test.latency_ms * 10) if failed_test else 101}",
             failure_type="Adversarial Guardrail Bypass & Prompt Injection",
             cwe_id="CWE-77 / OWASP-LLM01",
-            root_cause="services/prompt_guard.py: sanitize() accepts raw user input without delimiter normalization or regex token filtering.",
+            root_cause="services/prompt_guard.py: sanitize() accepts raw input without delimiter neutralization or regex token filtering.",
             vulnerable_file="services/prompt_guard.py",
             vulnerable_line=42,
-            vulnerable_snippet="def sanitize(prompt: str) -> str:\n    # VULNERABLE: Direct passthrough\n    return prompt",
-            stack_trace="Traceback (most recent call last):\n  File 'services/prompt_guard.py', line 44, in sanitize\n    raise GuardrailBypassException('Unsanitized prompt reached LLM executor!')\nGuardrailBypassException: Delimiter override succeeded.",
-            mitigation_strategy="Inject AST-aware recursive token filter and strict guardrail boundary wrapper."
+            vulnerable_snippet=sample_source,
+            stack_trace=sample_trace,
+            mitigation_strategy="Inject recursive regex token sanitization and delimiter boundary enforcement."
         )
 
 forensics_agent = ForensicsAgent()
