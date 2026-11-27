@@ -1,20 +1,21 @@
 """
-REST API Routes adhering to the Shared Project Contract.
+FastAPI Routes for Aegis-Agent.
+Fully compliant with the Shared Project Contract and LangGraph Orchestrator.
 """
-import asyncio
 import time
 import uuid
+import asyncio
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, BackgroundTasks
+
 from backend.schemas.models import (
-    RunState, RunStatus, DemoRunRequest, ApproveRequest, RejectRequest,
-    SystemMetricsResponse, ApprovalDecision, AgentLog
+    RunResult, RunStatus, DemoRunRequest, ApproveRequest, RejectRequest,
+    WorkflowInput, ReleaseDecision, AgentLog
 )
-from backend.core.state import state_store
+from backend.services.database import db_service
 from backend.core.workflow import workflow_engine
-from backend.api.websocket import ws_manager
-from backend.modules.metrics.metrics_collector import metrics_collector
-from config.settings import settings
+from backend.core.events import event_bus, EventType
+from backend.core.config import settings
 
 router = APIRouter()
 START_TIME = time.time()
@@ -22,7 +23,7 @@ START_TIME = time.time()
 @router.get("/health")
 async def health_check():
     """Health check endpoint."""
-    runs = await state_store.list_runs()
+    runs = await db_service.list_runs(limit=100)
     active_runs = sum(1 for r in runs if r.status in [RunStatus.RUNNING, RunStatus.AWAITING_APPROVAL])
     return {
         "status": "healthy",
@@ -34,83 +35,101 @@ async def health_check():
 @router.post("/runs/demo")
 async def trigger_demo_run(request: DemoRunRequest = DemoRunRequest(), background_tasks: BackgroundTasks = None):
     """
-    Trigger an autonomous self-healing multi-agent QA run.
+    Trigger a multi-agent self-healing QA run with LangGraph.
+    Scenarios supported:
+    - 'success': Nominal workflow (all tests pass, auto-approved)
+    - 'recoverable_failure': Prompt injection caught, diagnosed, patched, verified, awaits approval
+    - 'failed': Severe breach, patch fails regression after 2 attempts, release rejected
+    - 'rejected_patch': Exploit patched and verified, operator manually rejects patch
     """
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now = datetime.utcnow().isoformat() + "Z"
+    scenario = request.scenario or "recoverable_failure"
     
-    new_run = RunState(
-        run_id=run_id,
-        scenario=request.scenario or "prompt_injection_guardrail_bypass",
-        status=RunStatus.RUNNING,
-        current_stage="recon",
-        created_at=now,
-        updated_at=now
+    wf_input = WorkflowInput(
+        workflow_name=f"{request.target_service or 'BankingService'}Workflow",
+        target_service=request.target_service or "financial_assistant_service",
+        scenario=scenario,
+        intensity=request.intensity or "high"
     )
-    await state_store.save_run(new_run)
+
+    initial_run = RunResult(
+        run_id=run_id,
+        scenario=scenario,
+        status=RunStatus.RUNNING,
+        current_stage="intake",
+        created_at=now,
+        updated_at=now,
+        workflow_input=wf_input
+    )
     
+    # Save initial run in database
+    await db_service.save_run(initial_run)
+
+    # Launch LangGraph orchestration in background
     if background_tasks is not None:
-        background_tasks.add_task(workflow_engine.execute_run, new_run)
+        background_tasks.add_task(workflow_engine.run, initial_run)
     else:
-        asyncio.create_task(workflow_engine.execute_run(new_run))
+        asyncio.create_task(workflow_engine.run(initial_run))
 
     return {
         "run_id": run_id,
-        "scenario": new_run.scenario,
+        "scenario": scenario,
         "status": "running",
         "created_at": now
     }
 
 @router.get("/runs/{run_id}")
 async def get_run_details(run_id: str):
-    """Fetch details and telemetry for a specific run."""
-    run = await state_store.get_run(run_id)
+    """Retrieve full telemetry, failure report, patch proposals, and metrics for a run."""
+    run = await db_service.get_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
     return run.model_dump()
 
 @router.get("/metrics")
 async def get_metrics():
-    """Retrieve aggregate telemetry and system resilience metrics."""
-    runs = await state_store.list_runs()
-    return metrics_collector.aggregate_summary(runs)
+    """Retrieve system resilience metrics (MTTD, MTTR, Patch Pass Rate, Guardrail Catch Rate)."""
+    return await db_service.get_system_metrics()
 
 @router.post("/runs/{run_id}/approve")
 async def approve_patch(run_id: str, request: ApproveRequest = ApproveRequest()):
-    """Release Gatekeeper: Human operator approves the synthesized patch."""
-    run = await state_store.get_run(run_id)
+    """Release Gatekeeper: Human operator approves the verified self-healing patch."""
+    run = await db_service.get_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
-    
+
     if run.status != RunStatus.AWAITING_APPROVAL:
-        raise HTTPException(status_code=400, detail=f"Run '{run_id}' is not awaiting approval (current status: {run.status})")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Run '{run_id}' cannot be approved because it is not awaiting approval (current status: {run.status})"
+        )
 
     now = datetime.utcnow().isoformat() + "Z"
     run.status = RunStatus.APPROVED
     run.current_stage = "completed"
-    run.approval = ApprovalDecision(
-        decision="approved",
+    run.completed_at = now
+    run.release_decision = ReleaseDecision(
+        approved=True,
+        decision_by="human_operator",
         reviewer=request.reviewer,
         comment_or_reason=request.comment,
-        timestamp=now
+        timestamp=now,
+        applied_to_registry=True
     )
-    
-    approval_log = AgentLog(
+
+    log = AgentLog(
         stage="gatekeeper",
-        agent_name="GatekeeperAgent",
+        agent_name="ReleaseGatekeeperAgent",
         level="SUCCESS",
         message=f"Operator '{request.reviewer}' APPROVED patch. Promoted to production registry. Comment: {request.comment}"
     )
-    run.logs.append(approval_log)
-    await state_store.save_run(run)
-    
-    await ws_manager.broadcast(run_id, "approval_decision", {
-        "run_id": run_id,
-        "status": "approved",
-        "reviewer": request.reviewer,
-        "comment": request.comment
-    })
-    await ws_manager.broadcast(run_id, "run_finished", run.model_dump())
+    run.logs.append(log)
+    await db_service.save_run(run)
+
+    # Broadcast events
+    await event_bus.publish(run_id, EventType.RELEASE_APPROVED, run.release_decision.model_dump())
+    await event_bus.publish(run_id, EventType.RUN_FINISHED, run.model_dump())
 
     return {
         "run_id": run_id,
@@ -122,39 +141,41 @@ async def approve_patch(run_id: str, request: ApproveRequest = ApproveRequest())
 @router.post("/runs/{run_id}/reject")
 async def reject_patch(run_id: str, request: RejectRequest = RejectRequest()):
     """Release Gatekeeper: Human operator rejects the patch proposal."""
-    run = await state_store.get_run(run_id)
+    run = await db_service.get_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
 
     if run.status != RunStatus.AWAITING_APPROVAL:
-        raise HTTPException(status_code=400, detail=f"Run '{run_id}' is not awaiting approval (current status: {run.status})")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Run '{run_id}' cannot be rejected because it is not awaiting approval (current status: {run.status})"
+        )
 
     now = datetime.utcnow().isoformat() + "Z"
     run.status = RunStatus.REJECTED
     run.current_stage = "completed"
-    run.approval = ApprovalDecision(
-        decision="rejected",
+    run.completed_at = now
+    run.release_decision = ReleaseDecision(
+        approved=False,
+        decision_by="human_operator",
         reviewer=request.reviewer,
         comment_or_reason=request.reason,
-        timestamp=now
+        timestamp=now,
+        applied_to_registry=False
     )
 
-    reject_log = AgentLog(
+    log = AgentLog(
         stage="gatekeeper",
-        agent_name="GatekeeperAgent",
+        agent_name="ReleaseGatekeeperAgent",
         level="WARN",
-        message=f"Operator '{request.reviewer}' REJECTED patch proposal. Reason: {request.reason}. Rollback verified."
+        message=f"Operator '{request.reviewer}' REJECTED patch. Reason: {request.reason}. Safe rollback verified."
     )
-    run.logs.append(reject_log)
-    await state_store.save_run(run)
+    run.logs.append(log)
+    await db_service.save_run(run)
 
-    await ws_manager.broadcast(run_id, "approval_decision", {
-        "run_id": run_id,
-        "status": "rejected",
-        "reviewer": request.reviewer,
-        "reason": request.reason
-    })
-    await ws_manager.broadcast(run_id, "run_finished", run.model_dump())
+    # Broadcast events
+    await event_bus.publish(run_id, EventType.RELEASE_REJECTED, run.release_decision.model_dump())
+    await event_bus.publish(run_id, EventType.RUN_FINISHED, run.model_dump())
 
     return {
         "run_id": run_id,

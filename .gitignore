@@ -55,6 +55,11 @@ dist-ssr/
 .DS_Store
 Thumbs.db
 
+# Databases & Local runtime storage
+*.db
+*.sqlite
+*.sqlite3
+
 # Secrets & Local credentials
 *.key
 *.pem

@@ -1,17 +1,17 @@
 """
-Aegis-Agent FastAPI Server
-Backend base URL: http://localhost:8000
+Aegis-Agent FastAPI Application Entrypoint.
+Multi-Agent Self-Healing Workflow & Sandbox QA Swarm.
 """
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from backend.api.routes import router as api_router
-from backend.api.websocket import ws_manager
-from config.settings import settings
+from backend.core.events import event_bus
+from backend.core.config import settings
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Aegis-Agent: Self-Healing Multi-Agent Workflow and Sandbox QA Swarm API"
+    description="Aegis-Agent: Multi-Agent AI Reliability & Self-Healing Platform"
 )
 
 # Enable CORS for frontend connectivity
@@ -23,21 +23,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include contract REST routes under /api
+# Include contract REST API routes
 app.include_router(api_router, prefix=settings.API_PREFIX)
 
 # WebSocket endpoint matching shared contract: WS /ws/runs/{run_id}
 @app.websocket("/ws/runs/{run_id}")
 async def websocket_run_endpoint(websocket: WebSocket, run_id: str):
-    await ws_manager.connect(run_id, websocket)
+    await event_bus.connect(run_id, websocket)
     try:
         while True:
-            # Keep connection alive and receive client heartbeats/messages
+            # Keep connection open to listen for client pings or commands
             data = await websocket.receive_text()
     except WebSocketDisconnect:
-        ws_manager.disconnect(run_id, websocket)
+        event_bus.disconnect(run_id, websocket)
     except Exception:
-        ws_manager.disconnect(run_id, websocket)
+        event_bus.disconnect(run_id, websocket)
 
 if __name__ == "__main__":
     import uvicorn
