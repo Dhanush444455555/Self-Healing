@@ -1,3 +1,37 @@
+<<<<<<< HEAD
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.npmrc
+
+backup/
+.env
+# Screenshots & Source PDF
+Screenshot*.png
+src/*.pdf
+._*
+=======
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -67,3 +101,4 @@ Thumbs.db
 secrets.json
 .env.local
 .env.*.local
+>>>>>>> 2be612f231726819f12a48e5bc33a59347881c35
