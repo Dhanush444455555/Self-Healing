@@ -14,6 +14,8 @@ import {
 } from '../components';
 import { ProjectUploadView } from '../components/ProjectUploadView';
 import { AGENT_REGISTRY } from '../services/agentMeta';
+import PromptLibraryView from '../views/PromptLibraryView';
+import HallucinationTestingView from '../views/HallucinationTestingView';
 
 export default function CommandCenterPage({
   tab,
@@ -53,6 +55,8 @@ export default function CommandCenterPage({
   // Auto-focus active agent if none manually clicked
   const effectiveSel = sel || activeRunningNode || activeFailedNode || activeWaitNode || 'recon';
 
+  const [activePromptForTest, setActivePromptForTest] = React.useState(null);
+
   return (
     <div>
       {judge && (
@@ -89,6 +93,21 @@ export default function CommandCenterPage({
                 }
               }}
               onSwitchToMonitor={() => setTab('monitor')}
+            />
+          )}
+
+          {tab === 'prompts' && (
+            <PromptLibraryView
+              onRunTest={(prompt) => {
+                setActivePromptForTest(prompt);
+                setTab('hallucination');
+              }}
+            />
+          )}
+
+          {tab === 'hallucination' && (
+            <HallucinationTestingView
+              initialPrompt={activePromptForTest}
             />
           )}
 

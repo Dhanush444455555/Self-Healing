@@ -121,3 +121,148 @@ class GatekeeperDecisionDB(Base):
     created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
 
     run = relationship("WorkflowRun", back_populates="decisions")
+
+
+# ==============================================================================
+# PROMPT LIBRARY & HALLUCINATION DETECTION DATABASE MODELS
+# ==============================================================================
+
+class PromptFolderDB(Base):
+    __tablename__ = "prompt_folders"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    folder_id = Column(String(64), unique=True, index=True, nullable=False)
+    folder_name = Column(String(128), nullable=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+
+    prompts = relationship("PromptDB", back_populates="folder")
+
+
+class PromptDB(Base):
+    __tablename__ = "prompts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prompt_id = Column(String(64), unique=True, index=True, nullable=False)
+    folder_id = Column(String(64), ForeignKey("prompt_folders.folder_id"), nullable=True, index=True)
+    title = Column(String(256), nullable=False)
+    content = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    category = Column(String(64), default="General Knowledge")
+    target_model = Column(String(128), default="nvidia/nemotron-3.5-lightning-30b-a3b")
+    reference_context = Column(Text, nullable=True)
+    expected_answer = Column(Text, nullable=True)
+    tags = Column(Text, default="[]")  # JSON encoded list of tags
+    created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+    updated_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+    last_executed_at = Column(String(64), nullable=True)
+    execution_count = Column(Integer, default=0)
+
+    folder = relationship("PromptFolderDB", back_populates="prompts")
+    versions = relationship("PromptVersionDB", back_populates="prompt", cascade="all, delete-orphan")
+    runs = relationship("HallucinationRunDB", back_populates="prompt")
+
+
+class PromptVersionDB(Base):
+    __tablename__ = "prompt_versions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    version_id = Column(String(64), unique=True, index=True, nullable=False)
+    prompt_id = Column(String(64), ForeignKey("prompts.prompt_id"), index=True, nullable=False)
+    version_number = Column(Integer, nullable=False)
+    title = Column(String(256), nullable=False)
+    content = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    reference_context = Column(Text, nullable=True)
+    expected_answer = Column(Text, nullable=True)
+    change_summary = Column(String(256), nullable=True)
+    created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+
+    prompt = relationship("PromptDB", back_populates="versions")
+
+
+class HallucinationRunDB(Base):
+    __tablename__ = "hallucination_runs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(String(64), unique=True, index=True, nullable=False)
+    prompt_id = Column(String(64), ForeignKey("prompts.prompt_id"), nullable=True, index=True)
+    prompt_version = Column(Integer, default=1)
+    model_name = Column(String(128), default="nvidia/nemotron-3.5-lightning-30b-a3b")
+    prompt_content = Column(Text, nullable=False)
+    reference_context = Column(Text, nullable=True)
+    expected_answer = Column(Text, nullable=True)
+    generated_response = Column(Text, nullable=True)
+    evaluation_status = Column(String(64), default="PENDING")  # SUPPORTED, HALLUCINATION_DETECTED, NEEDS_REVIEW, UNVERIFIABLE
+    execution_status = Column(String(32), default="completed")  # running, completed, failed
+    total_duration_ms = Column(Float, default=0.0)
+    created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+
+    prompt = relationship("PromptDB", back_populates="runs")
+    claims = relationship("HallucinationClaimDB", back_populates="run", cascade="all, delete-orphan")
+    metrics = relationship("HallucinationMetricDB", back_populates="run", uselist=False, cascade="all, delete-orphan")
+
+
+class HallucinationClaimDB(Base):
+    __tablename__ = "hallucination_claims"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    claim_id = Column(String(64), unique=True, index=True, nullable=False)
+    run_id = Column(String(64), ForeignKey("hallucination_runs.run_id"), index=True, nullable=False)
+    claim_text = Column(Text, nullable=False)
+    claim_type = Column(String(64), default="factual")  # factual, numerical, tool, citation
+    classification = Column(String(32), nullable=False)  # SUPPORTED, CONTRADICTED, UNSUPPORTED, UNVERIFIABLE, NEEDS_REVIEW
+    confidence = Column(Float, default=0.9)
+    explanation = Column(Text, nullable=True)
+    order_index = Column(Integer, default=0)
+
+    run = relationship("HallucinationRunDB", back_populates="claims")
+    evidence = relationship("ClaimEvidenceDB", back_populates="claim", cascade="all, delete-orphan")
+
+
+class ClaimEvidenceDB(Base):
+    __tablename__ = "claim_evidence"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    evidence_id = Column(String(64), unique=True, index=True, nullable=False)
+    claim_id = Column(String(64), ForeignKey("hallucination_claims.claim_id"), index=True, nullable=False)
+    source = Column(String(128), default="reference_context")  # reference_context, expected_answer, chroma_rag, external
+    evidence_text = Column(Text, nullable=False)
+    relevance = Column(Float, default=1.0)
+    verification_status = Column(String(32), default="VERIFIED")  # VERIFIED, CONTRADICTORY, EXAGGERATED, FABRICATED_CITATION, NOT_FOUND
+
+    claim = relationship("HallucinationClaimDB", back_populates="evidence")
+
+
+class HallucinationMetricDB(Base):
+    __tablename__ = "hallucination_metrics"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    metric_id = Column(String(64), unique=True, index=True, nullable=False)
+    run_id = Column(String(64), ForeignKey("hallucination_runs.run_id"), index=True, nullable=False)
+    total_claims = Column(Integer, default=0)
+    supported_claims = Column(Integer, default=0)
+    contradicted_claims = Column(Integer, default=0)
+    unsupported_claims = Column(Integer, default=0)
+    unverifiable_claims = Column(Integer, default=0)
+    evidence_coverage = Column(Float, default=0.0)      # % of claims that have evidence evaluated
+    support_rate = Column(Float, default=0.0)           # supported / total_claims
+    contradiction_rate = Column(Float, default=0.0)     # contradicted / total_claims
+    unsupported_rate = Column(Float, default=0.0)       # unsupported / total_claims
+
+    run = relationship("HallucinationRunDB", back_populates="metrics")
+
+
+class ModelComparisonDB(Base):
+    __tablename__ = "model_comparisons"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    comparison_id = Column(String(64), unique=True, index=True, nullable=False)
+    prompt_id = Column(String(64), ForeignKey("prompts.prompt_id"), nullable=True)
+    created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+    comparison_status = Column(String(32), default="completed")  # running, completed, failed
+    models_compared = Column(Text, default="[]")  # JSON array of model names
+    run_ids = Column(Text, default="[]")          # JSON array of run_ids
+    summary = Column(Text, nullable=True)
+    winning_model = Column(String(128), nullable=True)
+

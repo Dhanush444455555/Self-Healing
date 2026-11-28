@@ -3,6 +3,8 @@ import React from 'react';
 const TABS = [
   ['overview', 'Overview'],
   ['upload', 'ZIP Upload'],
+  ['prompts', '📚 Prompt Library'],
+  ['hallucination', '🔬 Hallucination Agent'],
   ['auto', 'Log Autopilot'],
   ['monitor', 'Workflow Monitor'],
   ['healing', 'Self-Healing'],

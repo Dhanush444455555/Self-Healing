@@ -15,10 +15,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import FileResponse
 from backend.api.routes import router as api_router
 from backend.api.analysis_routes import analysis_router
+from backend.api.prompt_routes import router as prompt_router
+from backend.api.hallucination_routes import router as hallucination_router
 from backend.services.analysis_store import init_analysis_db
 from backend.core.events import event_bus
 from backend.core.config import settings
 from backend.database.connection import init_db
+import backend.database.models
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -63,6 +66,9 @@ app.include_router(api_router, prefix=settings.API_PREFIX)
 app.include_router(api_router)
 # Analysis, Approval, Patch, Export routes
 app.include_router(analysis_router)
+# Prompt Library & Hallucination Detection routes
+app.include_router(prompt_router)
+app.include_router(hallucination_router)
 
 # WebSocket endpoint matching shared contract: WS /ws/runs/{run_id}
 @app.websocket("/ws/runs/{run_id}")
