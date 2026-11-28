@@ -123,7 +123,6 @@ class GatekeeperDecisionDB(Base):
     run = relationship("WorkflowRun", back_populates="decisions")
 
 
-<<<<<<< HEAD
 # ==============================================================================
 # PROMPT LIBRARY & HALLUCINATION DETECTION DATABASE MODELS
 # ==============================================================================
@@ -267,7 +266,7 @@ class ModelComparisonDB(Base):
     summary = Column(Text, nullable=True)
     winning_model = Column(String(128), nullable=True)
 
-=======
+
 class ProjectIssueDB(Base):
     __tablename__ = "project_issues"
 
@@ -313,4 +312,3 @@ class IssueQADB(Base):
     question = Column(Text, nullable=False)
     answer = Column(Text, nullable=False)
     created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
->>>>>>> 1a0ff41 (feat: intelligent error explanation, dynamic repair, developer approval, fast analysis & dynamic ZIP export)
