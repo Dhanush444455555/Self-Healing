@@ -106,6 +106,8 @@ class NVIDIAProvider:
             print(f"[NVIDIA NIM Error] {e}. Falling back to deterministic labeled mock.")
             return self._mock_response(prompt, error_msg=str(e))
 
+    generate_response = generate
+
     def _mock_response(self, prompt: str, error_msg: Optional[str] = None) -> str:
         tag = "[MOCK MODE - NVIDIA NIM UNAVAILABLE]"
         if error_msg:

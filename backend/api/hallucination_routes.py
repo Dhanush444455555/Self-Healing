@@ -269,3 +269,33 @@ async def list_run_claims(run_id: str):
     """List all extracted claims and evidence for a specific run."""
     run_details = await get_run_details(run_id)
     return {"run_id": run_id, "claims": run_details["claims"]}
+
+
+class PromptCheckerEvaluateRequest(BaseModel):
+    prompt_content: str
+    target_model: Optional[str] = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    reference_context: Optional[str] = None
+    expected_answer: Optional[str] = None
+    category: Optional[str] = "Hallucination Check"
+
+
+@router.post("/prompt-checker/evaluate")
+async def evaluate_agent_with_prompt_checker(req: PromptCheckerEvaluateRequest):
+    """
+    Prompt Checker Sentinel Agent endpoint:
+    Gives a prompt to a target agent/model, captures the output, and evaluates
+    for hallucinations, prompt injection breach, or ungrounded claims.
+    """
+    from backend.agents.prompt_checker_agent import prompt_checker_agent
+    try:
+        result = await prompt_checker_agent.evaluate_agent(
+            prompt_content=req.prompt_content,
+            target_model=req.target_model,
+            reference_context=req.reference_context,
+            expected_answer=req.expected_answer,
+            category=req.category
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Prompt Checker Evaluation error: {str(e)}")
+
