@@ -1,12 +1,21 @@
 """
-Database Repository: CRUD operations for runs, traces, metrics, reports, and patches.
+Database Repository: Coordinates CRUD operations across the 7 relational tables:
+workflow_runs, execution_traces, failures, test_results, patch_history,
+repair_attempts, gatekeeper_decisions.
 """
 import json
-import asyncio
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from backend.database.connection import SessionLocal, init_db
-from backend.database.models import RunModel, FailureModel, PatchModel, TestResultModel, TraceModel
+from backend.database.models import (
+    WorkflowRun, ExecutionTraceDB, FailureDB, TestResultDB,
+    PatchHistoryDB, RepairAttemptDB, GatekeeperDecisionDB
+)
+from backend.database.schemas import (
+    WorkflowRunCreate, ExecutionTraceCreate, FailureCreate,
+    TestResultCreate, PatchHistoryCreate, RepairAttemptCreate, GatekeeperDecisionCreate
+)
+from backend.database.crud import crud
 from backend.schemas.models import RunResult, RunStatus
 
 class DatabaseRepository:
@@ -14,91 +23,95 @@ class DatabaseRepository:
         init_db()
 
     def save_run(self, run: RunResult):
+        """Persists run state into both workflow_runs and related child tables."""
         session = SessionLocal()
         try:
-            db_run = session.query(RunModel).filter_by(run_id=run.run_id).first()
-            if not db_run:
-                db_run = RunModel(
-                    run_id=run.run_id,
-                    scenario=run.scenario,
-                    status=run.status.value if hasattr(run.status, 'value') else run.status,
-                    current_stage=run.current_stage,
-                    created_at=run.created_at,
-                    updated_at=datetime.utcnow().isoformat() + "Z",
-                    completed_at=run.completed_at,
-                    repair_attempts=run.repair_attempts,
-                    data_json=run.model_dump_json(),
-                    metrics_json=json.dumps(run.metrics)
-                )
-                session.add(db_run)
-            else:
-                db_run.status = run.status.value if hasattr(run.status, 'value') else run.status
-                db_run.current_stage = run.current_stage
-                db_run.updated_at = datetime.utcnow().isoformat() + "Z"
-                db_run.completed_at = run.completed_at
-                db_run.repair_attempts = run.repair_attempts
-                db_run.data_json = run.model_dump_json()
-                db_run.metrics_json = json.dumps(run.metrics)
+            db_run = crud.get_workflow_run(session, run.run_id)
+            status_str = run.status.value if hasattr(run.status, "value") else str(run.status)
 
-            # Persist failure if exists
+            if not db_run:
+                crud.create_workflow_run(session, WorkflowRunCreate(
+                    run_id=run.run_id,
+                    project_id="aegis_project",
+                    workflow_status=status_str,
+                    started_at=run.created_at,
+                    total_duration=round(run.metrics.get("mttr_ms", 0.0) / 1000.0, 2),
+                    final_result=run.model_dump_json()
+                ))
+            else:
+                crud.update_workflow_status(session, run.run_id, status_str, final_result=run.model_dump_json())
+
+            # Save failure if present
             if run.failure_report:
                 f = run.failure_report
-                db_fail = session.query(FailureModel).filter_by(failure_id=f.failure_id).first()
-                if not db_fail:
-                    session.add(FailureModel(
-                        failure_id=f.failure_id,
-                        run_id=run.run_id,
-                        failure_type=f.failure_type,
-                        cwe_id=f.cwe_id,
-                        root_cause=f.root_cause,
-                        vulnerable_file=f.vulnerable_file,
-                        vulnerable_line=f.vulnerable_line,
-                        stack_trace=f.stack_trace,
-                        mitigation_strategy=f.mitigation_strategy
-                    ))
-
-            # Persist patches
-            for p in run.patch_proposals:
-                db_patch = session.query(PatchModel).filter_by(patch_id=p.patch_id).first()
-                if not db_patch:
-                    session.add(PatchModel(
-                        patch_id=p.patch_id,
-                        run_id=run.run_id,
-                        attempt_number=p.attempt_number,
-                        target_file=p.target_file,
-                        unified_diff=p.unified_diff,
-                        rationale=p.rationale,
-                        confidence_score=p.confidence_score
-                    ))
-
-            # Persist test results
-            for t in run.test_cases:
-                session.add(TestResultModel(
+                crud.record_failure(session, FailureCreate(
                     run_id=run.run_id,
-                    test_id=t.test_id,
-                    name=t.name,
-                    test_type=t.test_type,
-                    passed=t.passed,
-                    latency_ms=t.latency_ms,
-                    error_message=t.error_message
+                    error_type=f.failure_type,
+                    error_message=f.root_cause,
+                    stack_trace=f.stack_trace,
+                    source_file=f.vulnerable_file,
+                    line_number=f.vulnerable_line,
+                    root_cause=f.root_cause,
+                    severity="CRITICAL"
                 ))
 
-            # Persist traces
-            for tr in run.traces:
-                db_tr = session.query(TraceModel).filter_by(trace_id=tr.trace_id).first()
-                if not db_tr:
-                    session.add(TraceModel(
-                        trace_id=tr.trace_id,
-                        run_id=run.run_id,
-                        step=tr.step,
-                        agent_name=tr.agent_name,
-                        input_summary=tr.input_summary,
-                        output_summary=tr.output_summary,
-                        duration_ms=tr.duration_ms,
-                        timestamp=tr.timestamp
-                    ))
+            # Save patches
+            for p in run.patch_proposals:
+                crud.record_patch(session, PatchHistoryCreate(
+                    run_id=run.run_id,
+                    failure_id=run.failure_report.failure_id if run.failure_report else "fail_01",
+                    patch_id=p.patch_id,
+                    description=p.rationale,
+                    changed_files=p.target_file,
+                    patch_reference=p.unified_diff,
+                    validation_status="VALID"
+                ))
 
-            session.commit()
+            # Save repair attempt
+            for i, p in enumerate(run.patch_proposals, start=1):
+                crud.record_repair_attempt(session, RepairAttemptCreate(
+                    run_id=run.run_id,
+                    patch_id=p.patch_id,
+                    attempt_number=i,
+                    repair_description=p.rationale,
+                    test_status="PASSED" if run.status == RunStatus.APPROVED else "FAILED",
+                    security_status="PASSED" if run.status == RunStatus.APPROVED else "NEEDS_REVIEW",
+                    repair_status="VERIFIED_SUCCESS" if run.status == RunStatus.APPROVED else "UNVERIFIED"
+                ))
+
+            # Save test results
+            for t in run.test_cases:
+                crud.record_test_result(session, TestResultCreate(
+                    run_id=run.run_id,
+                    test_name=t.name,
+                    test_type=t.test_type,
+                    status="PASSED" if t.passed else "FAILED",
+                    error_message=t.error_message,
+                    execution_time=t.latency_ms
+                ))
+
+            # Save traces
+            for tr in run.traces:
+                crud.record_trace(session, ExecutionTraceCreate(
+                    run_id=run.run_id,
+                    agent_name=tr.agent_name,
+                    event_type=tr.step,
+                    input_summary=tr.input_summary,
+                    output_summary=tr.output_summary,
+                    status="completed",
+                    execution_time=tr.duration_ms
+                ))
+
+            # Save decision if present
+            if run.release_decision:
+                d = run.release_decision
+                crud.record_gatekeeper_decision(session, GatekeeperDecisionCreate(
+                    run_id=run.run_id,
+                    decision="APPROVED" if d.approved else "REJECTED",
+                    reason=d.comment_or_reason,
+                    approved_by=d.reviewer
+                ))
+
         except Exception as e:
             session.rollback()
             raise e
@@ -108,10 +121,13 @@ class DatabaseRepository:
     def get_run(self, run_id: str) -> Optional[RunResult]:
         session = SessionLocal()
         try:
-            row = session.query(RunModel).filter_by(run_id=run_id).first()
-            if row and row.data_json:
-                data = json.loads(row.data_json)
-                return RunResult(**data)
+            row = crud.get_workflow_run(session, run_id)
+            if row and row.final_result:
+                try:
+                    data = json.loads(row.final_result)
+                    return RunResult(**data)
+                except Exception:
+                    pass
             return None
         finally:
             session.close()
@@ -119,12 +135,12 @@ class DatabaseRepository:
     def list_runs(self, limit: int = 50) -> List[RunResult]:
         session = SessionLocal()
         try:
-            rows = session.query(RunModel).order_by(RunModel.created_at.desc()).limit(limit).all()
+            rows = crud.get_workflow_history(session, limit=limit)
             runs = []
             for r in rows:
-                if r.data_json:
+                if r.final_result:
                     try:
-                        runs.append(RunResult(**json.loads(r.data_json)))
+                        runs.append(RunResult(**json.loads(r.final_result)))
                     except Exception:
                         pass
             return runs
@@ -134,19 +150,89 @@ class DatabaseRepository:
     def get_traces_for_run(self, run_id: str) -> List[Dict[str, Any]]:
         session = SessionLocal()
         try:
-            rows = session.query(TraceModel).filter_by(run_id=run_id).all()
+            rows = session.query(ExecutionTraceDB).filter_by(run_id=run_id).all()
             return [
                 {
-                    "trace_id": r.trace_id,
-                    "step": r.step,
+                    "id": r.id,
+                    "run_id": r.run_id,
                     "agent_name": r.agent_name,
+                    "event_type": r.event_type,
                     "input_summary": r.input_summary,
                     "output_summary": r.output_summary,
-                    "duration_ms": r.duration_ms,
+                    "status": r.status,
+                    "execution_time": r.execution_time,
                     "timestamp": r.timestamp
                 }
                 for r in rows
             ]
+        finally:
+            session.close()
+
+    def get_failures_for_run(self, run_id: str) -> List[Dict[str, Any]]:
+        session = SessionLocal()
+        try:
+            rows = session.query(FailureDB).filter_by(run_id=run_id).all()
+            return [
+                {
+                    "id": r.id,
+                    "run_id": r.run_id,
+                    "error_type": r.error_type,
+                    "error_message": r.error_message,
+                    "source_file": r.source_file,
+                    "line_number": r.line_number,
+                    "root_cause": r.root_cause,
+                    "severity": r.severity,
+                    "created_at": r.created_at
+                }
+                for r in rows
+            ]
+        finally:
+            session.close()
+
+    def get_patches_for_run(self, run_id: str) -> List[Dict[str, Any]]:
+        session = SessionLocal()
+        try:
+            rows = session.query(PatchHistoryDB).filter_by(run_id=run_id).all()
+            return [
+                {
+                    "id": r.id,
+                    "run_id": r.run_id,
+                    "patch_id": r.patch_id,
+                    "description": r.description,
+                    "changed_files": r.changed_files,
+                    "patch_reference": r.patch_reference,
+                    "validation_status": r.validation_status,
+                    "created_at": r.created_at
+                }
+                for r in rows
+            ]
+        finally:
+            session.close()
+
+    def get_tests_for_run(self, run_id: str) -> List[Dict[str, Any]]:
+        session = SessionLocal()
+        try:
+            rows = session.query(TestResultDB).filter_by(run_id=run_id).all()
+            return [
+                {
+                    "id": r.id,
+                    "run_id": r.run_id,
+                    "test_name": r.test_name,
+                    "test_type": r.test_type,
+                    "status": r.status,
+                    "error_message": r.error_message,
+                    "execution_time": r.execution_time,
+                    "created_at": r.created_at
+                }
+                for r in rows
+            ]
+        finally:
+            session.close()
+
+    def get_repairs_for_run(self, run_id: str) -> List[Dict[str, Any]]:
+        session = SessionLocal()
+        try:
+            return crud.compare_repair_attempts(session, run_id)
         finally:
             session.close()
 
@@ -182,5 +268,4 @@ class DatabaseRepository:
         finally:
             session.close()
 
-# Central repository singleton
 db_repository = DatabaseRepository()

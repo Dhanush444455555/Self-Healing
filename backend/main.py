@@ -27,8 +27,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include contract REST API routes
+# Include contract REST API routes (both with and without /api prefix for frontend flexibility)
 app.include_router(api_router, prefix=settings.API_PREFIX)
+app.include_router(api_router)
 
 # WebSocket endpoint matching shared contract: WS /ws/runs/{run_id}
 @app.websocket("/ws/runs/{run_id}")

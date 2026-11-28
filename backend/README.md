@@ -207,24 +207,39 @@ Server runs at `http://localhost:8000`. Interactive docs are available at `http:
 
 ---
 
-## 8. Integration Hooks for Members 2 & 3
+---
 
-- **Member 2 (Security / Red-Team)**:
-  Register custom chaos testing engines with:
-  ```python
-  from backend.agents.testing_agent import testing_agent
-  testing_agent.register_custom_hook(your_redteam_runner)
-  ```
-- **Member 3 (Forensics, Repair, Sandbox, Gatekeeper)**:
-  Register custom modules with:
-  ```python
-  from backend.agents.forensics_agent import forensics_agent
-  from backend.agents.repair_agent import repair_agent
-  from backend.agents.evaluation_agent import evaluation_agent
-  from backend.agents.gatekeeper_agent import gatekeeper_agent
+## 9. Failure Memory (RAG) & Relational Storage Architecture
 
-  forensics_agent.register_custom_hook(your_forensics_diagnoser)
-  repair_agent.register_custom_hook(your_patch_synthesizer)
-  evaluation_agent.register_custom_hook(your_sandbox_evaluator)
-  gatekeeper_agent.register_custom_hook(your_gatekeeper_policy)
-  ```
+### Failure Memory (ChromaDB + NVIDIA Nemotron 3.5 Embed 1B)
+Aegis-Agent includes a semantic long-term memory system across three ChromaDB collections:
+1. `failure_memory`: Ingests error messages, CWE classifications, and stack traces.
+2. `verified_repairs`: Strict trusted memory storing **only Gatekeeper-approved & regression-passed** patches.
+3. `api_documentation`: Stores tool schemas and parameter guidelines for Recon Agent verification.
+
+### Relational Database (MySQL with Resilient SQLite Fallback)
+Seven normalized relational tables track workflow telemetry:
+- `workflow_runs`: High-level execution status, project ID, and duration.
+- `execution_traces`: Granular agent action latencies and state transitions.
+- `failures`: Structured fault locus, CWE IDs, and vulnerable source snippets.
+- `test_results`: Automated pytest and adversarial test evaluations.
+- `patch_history`: Unified diff versions and rationale proposals.
+- `repair_attempts`: Iterative repair cycles with comparative pass/fail status.
+- `gatekeeper_decisions`: Human and automated deployment verdicts.
+
+### REST Endpoints Reference
+- `GET /api/health` — Service and NVIDIA LLM model status.
+- `GET /api/database/status` — Relational database dialect and table registry.
+- `GET /api/runs` — Paginated workflow run history.
+- `GET /api/runs/{run_id}` — Complete run telemetry.
+- `GET /api/runs/{run_id}/traces` — Execution trace breakdown.
+- `GET /api/runs/{run_id}/failures` — Diagnosed failure records.
+- `GET /api/runs/{run_id}/patches` — Generated unified diffs.
+- `GET /api/runs/{run_id}/tests` — Individual test suite outcomes.
+- `GET /api/runs/{run_id}/repairs` — Comparative repair attempt evaluation.
+- `GET /api/metrics` — MTTD, MTTR, patch pass rate, and guardrail catch rate.
+- `POST /api/rag/search` — Semantic similarity search across ChromaDB collections.
+- `POST /api/rag/ingest` — Ingest failure, repair, or documentation records.
+- `GET /api/rag/status` — ChromaDB vector collection statistics.
+- `GET /api/rag/collections` — Active vector collections and counts.
+

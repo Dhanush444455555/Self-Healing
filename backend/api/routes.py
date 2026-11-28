@@ -5,21 +5,25 @@ Fully compliant with the Shared Project Contract, NVIDIA NIM, and LangGraph Engi
 import time
 import uuid
 import asyncio
+from typing import Optional, Dict, Any, List
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Query
 
 from backend.schemas.models import (
     RunResult, RunStatus, DemoRunRequest, ApproveRequest, RejectRequest,
-    WorkflowInput, ReleaseDecision, AgentLog
+    WorkflowInput, ReleaseDecision, AgentLog, RAGSearchRequest, RAGIngestRequest
 )
 from backend.schemas.responses import HealthResponse, RunInitiateResponse, DecisionResponse
 from backend.schemas.events import EventType
 from backend.database.repository import db_repository
+from backend.database.connection import get_db_status
 from backend.core.workflow import workflow_engine
 from backend.core.events import event_bus
 from backend.core.config import settings
 from backend.llm.provider import shared_llm_provider
 from backend.llm.model_config import llm_config
+from backend.rag.rag_pipeline import rag_pipeline
+from backend.rag.config import rag_config
 
 router = APIRouter()
 START_TIME = time.time()
@@ -113,6 +117,17 @@ async def start_custom_run(workflow_input: WorkflowInput, background_tasks: Back
         "created_at": now
     }
 
+@router.get("/runs")
+async def list_runs(limit: int = Query(50, ge=1, le=100), skip: int = Query(0, ge=0)):
+    """List execution runs with pagination and summary telemetry."""
+    runs = db_repository.list_runs(limit=limit)
+    return {
+        "total": len(runs),
+        "limit": limit,
+        "skip": skip,
+        "runs": [r.model_dump() for r in runs[skip:skip+limit]]
+    }
+
 @router.get("/runs/{run_id}")
 async def get_run_details(run_id: str):
     """Retrieve full telemetry, failure report, patch proposals, and metrics for a run."""
@@ -126,6 +141,99 @@ async def get_run_traces(run_id: str):
     """Get granular execution traces for a specific run."""
     traces = db_repository.get_traces_for_run(run_id)
     return {"run_id": run_id, "traces": traces}
+
+@router.get("/runs/{run_id}/failures")
+async def get_run_failures(run_id: str):
+    """Get failure history and root causes for a specific run."""
+    failures = db_repository.get_failures_for_run(run_id)
+    return {"run_id": run_id, "failures": failures}
+
+@router.get("/runs/{run_id}/patches")
+async def get_run_patches(run_id: str):
+    """Get patch evolution history and unified diffs for a specific run."""
+    patches = db_repository.get_patches_for_run(run_id)
+    return {"run_id": run_id, "patches": patches}
+
+@router.get("/runs/{run_id}/tests")
+async def get_run_tests(run_id: str):
+    """Get automated test suite results and execution latencies for a run."""
+    tests = db_repository.get_tests_for_run(run_id)
+    return {"run_id": run_id, "tests": tests}
+
+@router.get("/runs/{run_id}/repairs")
+async def get_run_repairs(run_id: str):
+    """Compare multi-attempt repair cycles, regression status, and verified solutions."""
+    repairs = db_repository.get_repairs_for_run(run_id)
+    return {"run_id": run_id, "repair_attempts": repairs}
+
+@router.get("/database/status")
+async def database_status():
+    """Retrieve relational database engine dialect, pool size, and registered tables."""
+    return get_db_status()
+
+# --- FAILURE MEMORY & RAG ENDPOINTS ---
+
+@router.post("/rag/search")
+async def rag_search(request: RAGSearchRequest):
+    """
+    Search Failure Memory, Verified Repairs, or API Documentation collections
+    using NVIDIA Nemotron embeddings and ChromaDB cosine similarity.
+    """
+    try:
+        results = rag_pipeline.vector_store.query_similar(
+            collection_name=request.collection,
+            query_text=request.query,
+            top_k=request.top_k,
+            where_filter=request.filters
+        )
+        return {
+            "query": request.query,
+            "collection": request.collection,
+            "count": len(results),
+            "results": results
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"RAG search error: {str(e)}")
+
+@router.post("/rag/ingest")
+async def rag_ingest(request: RAGIngestRequest):
+    """
+    Ingest a failure record, approved repair, or API specification into ChromaDB.
+    """
+    try:
+        ids = rag_pipeline.vector_store.add_documents(
+            collection_name=request.collection,
+            documents=[request.content],
+            metadatas=[request.metadata]
+        )
+        return {
+            "status": "ingested",
+            "collection": request.collection,
+            "document_ids": ids,
+            "count": len(ids)
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"RAG ingest error: {str(e)}")
+
+@router.get("/rag/status")
+async def rag_status():
+    """Check ChromaDB vector database collections and NVIDIA embedding model health."""
+    stats = rag_pipeline.vector_store.get_collection_stats()
+    return {
+        "status": "active",
+        "embedding_model": rag_config.NVIDIA_EMBEDDING_MODEL,
+        "embedding_dimension": rag_config.EMBEDDING_DIMENSION,
+        "collections": stats,
+        "persist_directory": rag_config.CHROMA_PERSIST_DIRECTORY,
+        "rag_enabled": rag_config.RAG_ENABLED
+    }
+
+@router.get("/rag/collections")
+async def rag_collections():
+    """List all active ChromaDB vector collections and item counts."""
+    return {
+        "collections": rag_pipeline.vector_store.get_collection_stats()
+    }
 
 @router.get("/metrics")
 async def get_metrics():
@@ -166,6 +274,20 @@ async def approve_patch(run_id: str, request: ApproveRequest = ApproveRequest())
     )
     run.logs.append(log)
     db_repository.save_run(run)
+
+    # Ingest verified repair into trusted ChromaDB memory
+    if run.failure_report and run.patch_proposals:
+        latest_p = run.patch_proposals[-1]
+        try:
+            rag_pipeline.record_run_completion(
+                error_message=run.failure_report.root_cause,
+                patch_diff=latest_p.unified_diff,
+                repair_description=latest_p.rationale,
+                source_file=latest_p.target_file,
+                approved=True
+            )
+        except Exception:
+            pass
 
     # Broadcast events
     await event_bus.publish(run_id, EventType.REPAIR_APPROVED, run.release_decision.model_dump(), message="Patch approved by operator")

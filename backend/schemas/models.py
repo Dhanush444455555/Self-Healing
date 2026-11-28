@@ -84,6 +84,8 @@ class FailureReport(BaseModel):
     vulnerable_snippet: str
     stack_trace: str
     mitigation_strategy: str
+    similar_failures: List[Dict[str, Any]] = Field(default_factory=list)
+    verified_fixes: List[Dict[str, Any]] = Field(default_factory=list)
 
 class PatchProposal(BaseModel):
     patch_id: str
@@ -94,6 +96,7 @@ class PatchProposal(BaseModel):
     patched_snippet: str
     rationale: str
     confidence_score: float = 0.95
+    memory_reference: Optional[str] = None
 
 class RegressionResult(BaseModel):
     attempt_number: int = 1
@@ -138,7 +141,20 @@ class ReconResult(BaseModel):
     json_schema_issues: List[str] = Field(default_factory=list)
     risky_write_operations: List[str] = Field(default_factory=list)
     missing_api_fields: List[str] = Field(default_factory=list)
+    api_documentation_references: List[Dict[str, Any]] = Field(default_factory=list)
     attack_surface_score: float = 0.0
+
+class RAGSearchRequest(BaseModel):
+    query: str
+    collection: str = "failure_memory"
+    top_k: int = 5
+    workspace_id: Optional[str] = None
+    filters: Optional[Dict[str, Any]] = None
+
+class RAGIngestRequest(BaseModel):
+    collection: str = "failure_memory"
+    content: str
+    metadata: Dict[str, Any] = Field(default_factory=dict)
 
 class RunResult(BaseModel):
     run_id: str

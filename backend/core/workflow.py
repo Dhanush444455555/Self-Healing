@@ -24,6 +24,7 @@ from backend.agents.repair_agent import repair_agent
 from backend.agents.evaluation_agent import evaluation_agent
 from backend.agents.gatekeeper_agent import gatekeeper_agent
 from backend.database.repository import db_repository
+from backend.rag.rag_pipeline import rag_pipeline
 
 # --- AGENT NODE IMPLEMENTATIONS ---
 
@@ -97,6 +98,19 @@ async def forensics_node(state: AegisWorkflowState) -> AegisWorkflowState:
     state["failure_report"] = failure_rep.model_dump()
     state["current_stage"] = "repair"
 
+    # Ingest diagnosed failure into ChromaDB failure memory
+    try:
+        rag_pipeline.ingestion.ingest_failure(
+            error_message=failure_rep.root_cause,
+            stack_trace=failure_rep.stack_trace,
+            source_file=failure_rep.vulnerable_file,
+            error_type=failure_rep.failure_type,
+            workspace_id=wf_input.target_service,
+            root_cause=failure_rep.root_cause
+        )
+    except Exception:
+        pass
+
     await event_bus.publish(run_id, EventType.ROOT_CAUSE_FOUND, data=failure_rep.model_dump(), message=f"Diagnosed {failure_rep.cwe_id}")
     return state
 
@@ -158,6 +172,19 @@ async def gatekeeper_node(state: AegisWorkflowState) -> AegisWorkflowState:
     if evaluated.status == RunStatus.AWAITING_APPROVAL:
         await event_bus.publish(run_id, EventType.APPROVAL_REQUIRED, message="Human approval required to release verified patch")
     elif evaluated.status == RunStatus.APPROVED:
+        # Save verified repair to trusted ChromaDB memory
+        if evaluated.patch_proposals and evaluated.failure_report:
+            latest_p = evaluated.patch_proposals[-1]
+            try:
+                rag_pipeline.record_run_completion(
+                    error_message=evaluated.failure_report.root_cause,
+                    patch_diff=latest_p.unified_diff,
+                    repair_description=latest_p.rationale,
+                    source_file=latest_p.target_file,
+                    approved=True
+                )
+            except Exception:
+                pass
         await event_bus.publish(run_id, EventType.REPAIR_APPROVED, data=evaluated.release_decision.model_dump())
         await event_bus.publish(run_id, EventType.RUN_COMPLETED, message="Workflow completed successfully")
     elif evaluated.status == RunStatus.REJECTED:
