@@ -25,6 +25,10 @@ export default function App() {
       <LandingPage
         nodes={swarm.s.nodes}
         onLaunchCommand={() => setView('command')}
+        onUpload={() => {
+          setView('command');
+          setTab('upload');
+        }}
         onWatchDemo={() => {
           setView('command');
           swarm.run();
@@ -45,6 +49,7 @@ export default function App() {
       swarm={swarm}
       onViewHome={() => setView('landing')}
       onViewInfo={() => setView('info')}
+      onViewUpload={() => setTab('upload')}
     />
   );
 }

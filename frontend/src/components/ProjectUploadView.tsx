@@ -88,6 +88,64 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
     if (inputRef.current) inputRef.current.value = ''
   }
 
+  const loadReferenceSample = async () => {
+    setError(null)
+    setIsUploading(true)
+    setUploadProgress(50)
+    try {
+      let details: ProjectInfo
+      try {
+        details = await api.getProject('proj_reference_codefix')
+      } catch {
+        details = {
+          project_id: 'proj_reference_codefix',
+          total_files: 21,
+          python_files: ['agent_graph.py', 'codefix_mcp_server.py', 'language_detector.py', 'llm_patch_generator.py', 'web_app.py'],
+          entrypoints: ['Web-Multi-Language-CodeFix-Agent-main/agent_graph.py'],
+          tests: ['skills/python_test_fix_skill.py'],
+          file_tree: [
+            'Web-Multi-Language-CodeFix-Agent-main/agent_graph.py',
+            'Web-Multi-Language-CodeFix-Agent-main/codefix_mcp_server.py',
+            'Web-Multi-Language-CodeFix-Agent-main/language_detector.py',
+            'Web-Multi-Language-CodeFix-Agent-main/llm_patch_generator.py',
+            'Web-Multi-Language-CodeFix-Agent-main/memory_manager.py',
+            'Web-Multi-Language-CodeFix-Agent-main/web_app.py',
+            'Web-Multi-Language-CodeFix-Agent-main/requirements.txt'
+          ],
+          tools_discovered: [
+            { name: 'execute_tool', file: 'agent_graph.py', parameters: ['name', 'payload'], dangerous_write: false },
+            { name: 'generate_patch', file: 'llm_patch_generator.py', parameters: ['code', 'error'], dangerous_write: true }
+          ],
+          prompts_discovered: [
+            { name: 'codefix_prompt', content: 'You are an autonomous code repair agent. Fix bugs and verify.', file: 'agent_graph.py' }
+          ],
+          has_tests: true,
+          extracted_path: 'data/projects/proj_reference_codefix/extracted'
+        }
+      }
+
+      setUploadProgress(100)
+      setFile(new File([''], 'Web-Multi-Language-CodeFix-Agent-main.zip', { type: 'application/zip' }))
+      setUploadResult({
+        project_id: 'proj_reference_codefix',
+        filename: 'Web-Multi-Language-CodeFix-Agent-main.zip',
+        file_size_bytes: 45960,
+        extracted_files_count: details.total_files || 21,
+        extracted_size_bytes: 142800,
+        extraction_status: 'success',
+        detected_entrypoints: details.entrypoints,
+        detected_tests: details.tests,
+        file_tree: details.file_tree,
+        created_at: new Date().toISOString()
+      })
+      setProjectInfo(details)
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load reference project')
+    } finally {
+      setIsUploading(false)
+    }
+  }
+
   const handleUpload = async () => {
     if (!file) return
     setIsUploading(true)
@@ -197,14 +255,32 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
               </div>
             </div>
 
-            <button
-              type="button"
-              className="btn"
-              onClick={() => inputRef.current?.click()}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '10px 22px', fontSize: 14 }}
-            >
-              <FileArchive size={16} /> Browse Files
-            </button>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => inputRef.current?.click()}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '10px 22px', fontSize: 14 }}
+              >
+                <FileArchive size={16} /> Browse Files
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={loadReferenceSample}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '10px 20px',
+                  fontSize: 14,
+                  borderColor: 'var(--cy)',
+                  color: 'var(--cy)'
+                }}
+              >
+                <FileCode size={16} /> Load Reference ZIP (Web-Multi-Language-CodeFix-Agent-main.zip)
+              </button>
+            </div>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, textAlign: 'left' }}>

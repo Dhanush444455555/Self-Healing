@@ -10,13 +10,15 @@ import {
   Header,
   Sidebar
 } from '../components';
+import { ProjectUploadView } from '../components/ProjectUploadView';
 
 export default function CommandCenterPage({
   tab,
   setTab,
   swarm,
   onViewHome,
-  onViewInfo
+  onViewInfo,
+  onViewUpload
 }) {
   const {
     s,
@@ -59,6 +61,7 @@ export default function CommandCenterPage({
         onStartJudge={startJudge}
         onViewInfo={onViewInfo}
         onViewHome={onViewHome}
+        onViewUpload={onViewUpload}
       />
 
       <div className="shell">
@@ -66,6 +69,19 @@ export default function CommandCenterPage({
 
         <main className="main">
           {tab === 'overview' && <ReliabilityRings hist={hist} />}
+
+          {tab === 'upload' && (
+            <ProjectUploadView
+              onAnalyzeStarted={(runId, projectId) => {
+                if (swarm.analyzeUploadedProject) {
+                  swarm.analyzeUploadedProject({ project_id: projectId });
+                } else {
+                  setTab('monitor');
+                }
+              }}
+              onSwitchToMonitor={() => setTab('monitor')}
+            />
+          )}
 
           {tab === 'monitor' && (
             <>

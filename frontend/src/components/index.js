@@ -7,3 +7,4 @@ export { default as BeforeAfterMetrics } from './BeforeAfterMetrics';
 export { default as JudgeModeBanner } from './JudgeModeBanner';
 export { default as Header } from './Header';
 export { default as Sidebar } from './Sidebar';
+export { ProjectUploadView } from './ProjectUploadView';

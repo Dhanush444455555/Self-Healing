@@ -2,6 +2,7 @@ import React from 'react';
 
 const TABS = [
   ['overview', 'Overview'],
+  ['upload', 'ZIP Upload'],
   ['auto', 'Log Autopilot'],
   ['monitor', 'Workflow Monitor'],
   ['healing', 'Self-Healing'],
@@ -16,8 +17,9 @@ export default function Sidebar({ activeTab, onSelectTab }) {
           key={k}
           className={activeTab === k ? 'on' : ''}
           onClick={() => onSelectTab(k)}
+          style={k === 'upload' ? { borderColor: 'var(--cy)', color: activeTab === 'upload' ? '#000' : 'var(--cy)' } : undefined}
         >
-          {l}
+          {k === 'upload' ? `📁 ${l}` : l}
         </button>
       ))}
     </nav>
