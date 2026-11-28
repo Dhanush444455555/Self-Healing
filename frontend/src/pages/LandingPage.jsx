@@ -1,7 +1,7 @@
 import React from 'react';
 import { SceneX } from '../three';
 
-export default function LandingPage({ nodes, onLaunchCommand, onWatchDemo, onWhatAegisDoes, onStartJudge, onUpload }) {
+export default function LandingPage({ nodes, onLaunchCommand, onWatchDemo, onWhatAegisDoes, onUpload }) {
   return (
     <div className="hero">
       <div className="bg">
@@ -35,9 +35,6 @@ export default function LandingPage({ nodes, onLaunchCommand, onWatchDemo, onWha
           </button>
           <button className="btn" onClick={onWhatAegisDoes}>
             What Aegis Does
-          </button>
-          <button className="btn red" onClick={onStartJudge}>
-            Judge Mode
           </button>
         </div>
       </div>

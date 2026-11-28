@@ -10,6 +10,7 @@ from typing import TypedDict, List, Dict, Any, Optional
 class AegisWorkflowState(TypedDict):
     run_id: str
     scenario: str
+    project_id: Optional[str]
     project_path: Optional[str]
     status: str
     current_stage: str
@@ -18,6 +19,10 @@ class AegisWorkflowState(TypedDict):
     test_cases: List[Dict[str, Any]]
     security_results: List[Dict[str, Any]]
     failure_report: Optional[Dict[str, Any]]
+    project_issues: List[Dict[str, Any]]
+    explanations: List[Dict[str, Any]]
+    recommendations: List[Dict[str, Any]]
+    approval_decisions: Dict[str, Any]
     patch_proposals: List[Dict[str, Any]]
     sandbox_results: Optional[Dict[str, Any]]
     regression_results: List[Dict[str, Any]]

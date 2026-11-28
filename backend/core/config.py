@@ -3,6 +3,7 @@ Aegis-Agent Core Configuration.
 Loads system settings, database URLs, and feature flags from environment variables.
 """
 import os
+import tempfile
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import List
@@ -40,6 +41,6 @@ class Settings(BaseSettings):
     MAX_EXTRACTED_SIZE_BYTES: int = int(os.getenv("MAX_EXTRACTED_SIZE_BYTES", str(250 * 1024 * 1024)))
     MAX_FILE_COUNT: int = int(os.getenv("MAX_FILE_COUNT", "5000"))
     MAX_COMPRESSION_RATIO: float = float(os.getenv("MAX_COMPRESSION_RATIO", "100.0"))
-    PROJECTS_DIR: Path = BASE_DIR / "backend" / "data" / "projects"
+    PROJECTS_DIR: Path = Path(os.getenv("AEGIS_PROJECTS_DIR", str(Path(tempfile.gettempdir()) / "aegis_projects")))
 
 settings = Settings()

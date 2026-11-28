@@ -23,12 +23,15 @@ Release Gatekeeper (gatekeeper)
 END
 """
 from langgraph.graph import StateGraph, START, END
+from langgraph.checkpoint.memory import MemorySaver
 from backend.core.state import AegisWorkflowState
 from backend.core.routing import workflow_router
 
 def create_aegis_stategraph(
     intake_fn, recon_fn, redteam_fn, sandbox_fn,
-    forensics_fn, repair_fn, regression_fn, gatekeeper_fn
+    forensics_fn, repair_fn, regression_fn, gatekeeper_fn,
+    explain_fn=None, recommend_fn=None, human_approval_fn=None,
+    checkpointer=None,
 ):
     builder = StateGraph(AegisWorkflowState)
 
@@ -38,6 +41,12 @@ def create_aegis_stategraph(
     builder.add_node("redteam", redteam_fn)
     builder.add_node("sandbox", sandbox_fn)
     builder.add_node("forensics", forensics_fn)
+    if explain_fn is not None:
+        builder.add_node("explain", explain_fn)
+    if recommend_fn is not None:
+        builder.add_node("recommend", recommend_fn)
+    if human_approval_fn is not None:
+        builder.add_node("human_approval", human_approval_fn)
     builder.add_node("repair", repair_fn)
     builder.add_node("regression", regression_fn)
     builder.add_node("gatekeeper", gatekeeper_fn)
@@ -58,8 +67,23 @@ def create_aegis_stategraph(
         }
     )
 
-    # Self-healing loop
-    builder.add_edge("forensics", "repair")
+    # Forensics -> Explanation -> Recommendation -> Human Approval -> Repair -> Regression
+    if explain_fn is not None and recommend_fn is not None and human_approval_fn is not None:
+        builder.add_edge("forensics", "explain")
+        builder.add_edge("explain", "recommend")
+        builder.add_edge("recommend", "human_approval")
+        builder.add_conditional_edges(
+            "human_approval",
+            workflow_router.route_after_human_approval,
+            {
+                "repair": "repair",
+                "recommend": "recommend",
+                "gatekeeper": "gatekeeper",
+            }
+        )
+    else:
+        builder.add_edge("forensics", "repair")
+
     builder.add_edge("repair", "regression")
 
     # Conditional retry routing
@@ -74,4 +98,4 @@ def create_aegis_stategraph(
 
     builder.add_edge("gatekeeper", END)
 
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer or MemorySaver())

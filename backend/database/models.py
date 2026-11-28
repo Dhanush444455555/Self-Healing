@@ -123,6 +123,7 @@ class GatekeeperDecisionDB(Base):
     run = relationship("WorkflowRun", back_populates="decisions")
 
 
+<<<<<<< HEAD
 # ==============================================================================
 # PROMPT LIBRARY & HALLUCINATION DETECTION DATABASE MODELS
 # ==============================================================================
@@ -266,3 +267,50 @@ class ModelComparisonDB(Base):
     summary = Column(Text, nullable=True)
     winning_model = Column(String(128), nullable=True)
 
+=======
+class ProjectIssueDB(Base):
+    __tablename__ = "project_issues"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    issue_id = Column(String(64), unique=True, index=True, nullable=False)
+    project_id = Column(String(64), index=True, nullable=False)
+    run_id = Column(String(64), index=True, nullable=False)
+    title = Column(String(256), nullable=False)
+    severity = Column(String(32), default="HIGH")
+    category = Column(String(64), default="RuntimeError")
+    confirmed = Column(Boolean, default=True)
+    file_path = Column(String(256), nullable=False)
+    function_name = Column(String(128), nullable=True)
+    line_number = Column(Integer, nullable=True)
+    original_code = Column(Text, default="")
+    stack_trace = Column(Text, nullable=True)
+    failed_test_output = Column(Text, nullable=True)
+    root_cause = Column(Text, default="")
+    explanation_json = Column(Text, nullable=True)
+    recommendation_json = Column(Text, nullable=True)
+    alternative_solutions_json = Column(Text, nullable=True)
+    evidence_json = Column(Text, nullable=True)
+    patch_id = Column(String(64), nullable=True)
+    approval_status = Column(String(32), default="awaiting_approval")
+    developer_decision = Column(String(32), nullable=True)
+    decision_by = Column(String(64), nullable=True)
+    decision_comment = Column(Text, nullable=True)
+    decision_timestamp = Column(String(64), nullable=True)
+    patch_applied = Column(Boolean, default=False)
+    modified_files_json = Column(Text, nullable=True)
+    validation_results_json = Column(Text, nullable=True)
+    created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+    updated_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+
+
+class IssueQADB(Base):
+    __tablename__ = "issue_qa_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(String(64), index=True, nullable=False)
+    run_id = Column(String(64), index=True, nullable=False)
+    issue_id = Column(String(64), index=True, nullable=False)
+    question = Column(Text, nullable=False)
+    answer = Column(Text, nullable=False)
+    created_at = Column(String(64), default=lambda: datetime.utcnow().isoformat() + "Z")
+>>>>>>> 1a0ff41 (feat: intelligent error explanation, dynamic repair, developer approval, fast analysis & dynamic ZIP export)

@@ -237,6 +237,111 @@ class ProjectInfo(BaseModel):
     file_tree: List[str] = Field(default_factory=list)
     extracted_path: str
     created_at: str
+    
+# --- INTELLIGENT EXPLANATION, RECOMMENDATION & DEVELOPER APPROVAL SCHEMAS ---
+
+class IssueApprovalStatus(str, Enum):
+    AWAITING_APPROVAL = "awaiting_approval"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    ALTERNATIVE_REQUESTED = "alternative_requested"
+    PATCH_APPLIED = "patch_applied"
+    VALIDATION_RUNNING = "validation_running"
+    VALIDATION_PASSED = "validation_passed"
+    VALIDATION_FAILED = "validation_failed"
+
+class ErrorLocation(BaseModel):
+    file_path: str
+    function_name: Optional[str] = None
+    line_number: Optional[int] = None
+
+class AlternativeSolution(BaseModel):
+    title: str
+    description: str
+    proposed_code: str = ""
+    tradeoffs: str = ""
+
+class ConfidenceAndEvidence(BaseModel):
+    confidence_score: float = 0.0
+    evidence: List[str] = Field(default_factory=list)
+    uncertainty_notes: str = ""
+    is_mock: bool = False
+
+class ErrorExplanation(BaseModel):
+    error_overview: str
+    what_happened: str
+    error_location: ErrorLocation
+    existing_problematic_code: str
+    root_cause: str
+    why_it_is_wrong: str
+    impact: str
+    recommended_solution: str
+    recommended_code: str = ""
+    why_this_solution: str
+    alternative_solutions: List[AlternativeSolution] = Field(default_factory=list)
+    validation_plan: str
+    confidence_and_evidence: ConfidenceAndEvidence
+
+class RepairRecommendation(BaseModel):
+    recommendation_id: str
+    issue_id: str
+    patch_id: str
+    target_file: str
+    original_code: str
+    recommended_code: str
+    unified_diff: str
+    rationale: str
+    side_effects: List[str] = Field(default_factory=list)
+    alternative_solutions: List[AlternativeSolution] = Field(default_factory=list)
+    validation_plan: str
+    rag_references: List[str] = Field(default_factory=list)
+    confidence_score: float = 0.0
+    is_mock: bool = False
+
+class ProjectIssue(BaseModel):
+    issue_id: str
+    project_id: str
+    run_id: str
+    title: str
+    severity: str = "HIGH"  # CRITICAL, HIGH, MEDIUM, LOW
+    category: str = "RuntimeError"
+    confirmed: bool = True
+    file_path: str
+    function_name: Optional[str] = None
+    line_number: Optional[int] = None
+    original_code: str = ""
+    stack_trace: Optional[str] = None
+    failed_test_output: Optional[str] = None
+    root_cause: str = ""
+    explanation: Optional[ErrorExplanation] = None
+    recommendation: Optional[RepairRecommendation] = None
+    approval_status: IssueApprovalStatus = IssueApprovalStatus.AWAITING_APPROVAL
+    developer_decision: Optional[str] = None
+    decision_by: Optional[str] = None
+    decision_comment: Optional[str] = None
+    decision_timestamp: Optional[str] = None
+    patch_applied: bool = False
+    modified_files: List[str] = Field(default_factory=list)
+    validation_results: Optional[Dict[str, Any]] = None
+    qa_history: List[Dict[str, Any]] = Field(default_factory=list)
+    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
+
+class IssueDecisionRequest(BaseModel):
+    reviewer: str = "Developer"
+    comment: str = ""
+    patch_id: Optional[str] = None
+
+class AlternativeRequest(BaseModel):
+    reviewer: str = "Developer"
+    feedback: str = "Please provide an alternative approach."
+
+class BatchApproveRequest(BaseModel):
+    reviewer: str = "Developer"
+    comment: str = "Approved selected solutions"
+    issue_ids: List[str] = Field(default_factory=list)
+
+class AskAIRequest(BaseModel):
+    question: str
 
 # Backwards compatibility alias for Member 1 state store
 RunState = RunResult

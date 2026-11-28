@@ -74,7 +74,8 @@ class ExportService:
             "aegis_version": "1.0.0"
         }
 
-        # Count files and size
+        # Count files and size — package ALL project files dynamically
+        import os as _os
         file_count = 0
         total_size = 0
 
@@ -82,19 +83,20 @@ class ExportService:
             # Write manifest
             zf.writestr("AEGIS_REPAIR_MANIFEST.json", json.dumps(manifest, indent=2))
 
-            # Write all project files
-            for f in sorted(working_root.rglob("*")):
-                if not f.is_file():
-                    continue
-                rel = str(f.relative_to(working_root)).replace("\\", "/")
-                if self._should_exclude(rel):
-                    continue
-                try:
-                    zf.write(f, arcname=rel)
-                    file_count += 1
-                    total_size += f.stat().st_size
-                except Exception:
-                    pass  # skip unreadable files
+            # Walk all project files dynamically
+            for root, dirs, files in _os.walk(working_root):
+                dirs[:] = [d for d in dirs if d not in EXCLUDE_PATTERNS]
+                for fname in sorted(files):
+                    f = Path(root) / fname
+                    rel = str(f.relative_to(working_root)).replace("\\", "/")
+                    if self._should_exclude(rel) or fname.endswith((".pyc", ".pyo", ".class")):
+                        continue
+                    try:
+                        zf.write(f, arcname=rel)
+                        file_count += 1
+                        total_size += f.stat().st_size
+                    except Exception:
+                        pass  # skip unreadable files
 
         export_size = export_path.stat().st_size
 

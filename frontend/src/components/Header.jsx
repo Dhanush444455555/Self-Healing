@@ -2,7 +2,6 @@ import React from 'react';
 
 export default function Header({
   running,
-  onStartJudge,
   onViewInfo,
   onViewHome,
   onViewUpload
@@ -22,9 +21,6 @@ export default function Header({
           📁 Upload Project ZIP
         </button>
       )}
-      <button className="btn red" onClick={onStartJudge}>
-        Judge mode
-      </button>
       <button className="btn" onClick={onViewInfo}>
         What Aegis Does
       </button>

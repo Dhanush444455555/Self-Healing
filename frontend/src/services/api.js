@@ -118,5 +118,82 @@ export const api = {
   listProjects: async () => {
     const res = await fetch('/api/projects');
     return await res.json();
-  }
+  },
+  getProjectIssues: async (projectId, runId = null) => {
+    const q = runId ? `?run_id=${encodeURIComponent(runId)}` : '';
+    const res = await fetch(`/api/projects/${projectId}/issues${q}`);
+    if (!res.ok) throw new Error(`Failed to fetch issues: ${res.statusText}`);
+    return await res.json();
+  },
+  explainIssue: async (projectId, issueId) => {
+    const res = await fetch(`/api/projects/${projectId}/issues/${issueId}/explain`, { method: 'POST' });
+    if (!res.ok) throw new Error(`Explain failed: ${res.statusText}`);
+    return await res.json();
+  },
+  recommendIssue: async (projectId, issueId) => {
+    const res = await fetch(`/api/projects/${projectId}/issues/${issueId}/recommend`, { method: 'POST' });
+    if (!res.ok) throw new Error(`Recommend failed: ${res.statusText}`);
+    return await res.json();
+  },
+  getIssueDiff: async (projectId, issueId) => {
+    const res = await fetch(`/api/projects/${projectId}/issues/${issueId}/diff`);
+    if (!res.ok) throw new Error(`Diff fetch failed: ${res.statusText}`);
+    return await res.json();
+  },
+  approveIssue: async (projectId, issueId, body = {}) => {
+    const res = await fetch(`/api/projects/${projectId}/issues/${issueId}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Approve failed: ${res.statusText}`);
+    return data;
+  },
+  rejectIssue: async (projectId, issueId, body = {}) => {
+    const res = await fetch(`/api/projects/${projectId}/issues/${issueId}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Reject failed: ${res.statusText}`);
+    return data;
+  },
+  requestAlternative: async (projectId, issueId, feedback) => {
+    const res = await fetch(`/api/projects/${projectId}/issues/${issueId}/alternative`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reviewer: 'Developer', feedback })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Alternative request failed: ${res.statusText}`);
+    return data;
+  },
+  approveSelectedIssues: async (projectId, issueIds, reviewer = 'Developer') => {
+    const res = await fetch(`/api/projects/${projectId}/issues/approve-selected`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reviewer, issue_ids: issueIds })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Batch approve failed: ${res.statusText}`);
+    return data;
+  },
+  getApprovalStatus: async (projectId) => {
+    const res = await fetch(`/api/projects/${projectId}/approval-status`);
+    if (!res.ok) throw new Error(`Status fetch failed: ${res.statusText}`);
+    return await res.json();
+  },
+  askIssueAI: async (projectId, issueId, question) => {
+    const res = await fetch(`/api/projects/${projectId}/issues/${issueId}/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `Ask AI failed: ${res.statusText}`);
+    return data;
+  },
+  exportRepairedUrl: (projectId) => `/api/projects/${projectId}/export-repaired`
 };

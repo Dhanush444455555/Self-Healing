@@ -438,10 +438,10 @@ async def export_repaired_zip(project_id: str):
 
 @analysis_router.get("/projects/{project_id}/download")
 async def download_repaired_zip(project_id: str):
-    """Stream the repaired ZIP file for download."""
+    """Dynamically package (if needed) and stream the full repaired ZIP file for download."""
     export_meta = analysis_store.get_export(project_id)
-    if not export_meta:
-        raise HTTPException(status_code=404, detail="No export found. Run /export first.")
+    if not export_meta or not Path(export_meta.get("export_path", "")).exists():
+        export_meta = await export_repaired_zip(project_id)
 
     export_path = Path(export_meta["export_path"])
     if not export_path.exists():

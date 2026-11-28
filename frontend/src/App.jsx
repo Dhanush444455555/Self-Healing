@@ -34,10 +34,6 @@ export default function App() {
           swarm.run();
         }}
         onWhatAegisDoes={() => setView('info')}
-        onStartJudge={() => {
-          setView('command');
-          swarm.startJudge();
-        }}
       />
     );
   }

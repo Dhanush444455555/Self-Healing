@@ -7,14 +7,21 @@ import uuid
 import asyncio
 from typing import Optional, Dict, Any, List
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Query, UploadFile, File
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Query, UploadFile, File, Request
+from fastapi.responses import FileResponse
 
 from backend.schemas.models import (
     RunResult, RunStatus, DemoRunRequest, ApproveRequest, RejectRequest,
     WorkflowInput, ReleaseDecision, AgentLog, RAGSearchRequest, RAGIngestRequest,
-    ProjectUploadResponse, ProjectAnalyzeRequest, ProjectAnalyzeResponse
+    ProjectUploadResponse, ProjectAnalyzeRequest, ProjectAnalyzeResponse,
+    IssueApprovalStatus, IssueDecisionRequest, AlternativeRequest,
+    BatchApproveRequest, AskAIRequest
 )
 from backend.services.project_service import project_service
+from backend.services.patch_applier import patch_applier
+from backend.agents.explanation_agent import explanation_agent
+from backend.agents.recommendation_agent import recommendation_agent
 from backend.schemas.responses import HealthResponse, RunInitiateResponse, DecisionResponse
 from backend.schemas.events import EventType
 from backend.database.repository import db_repository
@@ -363,6 +370,16 @@ async def upload_project(file: UploadFile = File(...)):
     """
     project_id, zip_path, total_bytes = await project_service.save_and_validate_upload(file)
     extracted_meta = project_service.extract_zip_safely(zip_path, project_id)
+    # Persist original uploaded filename in manifest.json for dynamic repaired ZIP naming
+    manifest_file = project_service.get_project_dir(project_id) / "manifest.json"
+    if manifest_file.exists():
+        import json as _json
+        try:
+            m = _json.loads(manifest_file.read_text(encoding="utf-8"))
+            m["filename"] = file.filename or "project.zip"
+            manifest_file.write_text(_json.dumps(m, indent=2), encoding="utf-8")
+        except Exception:
+            pass
     topology = project_service.inspect_project_topology(project_id)
 
     return ProjectUploadResponse(
@@ -461,4 +478,337 @@ async def get_project_details(project_id: str):
 async def list_projects():
     """List all uploaded projects with metadata manifest summaries."""
     return {"projects": project_service.list_projects()}
+
+
+# --- INTELLIGENT EXPLANATION, RECOMMENDATION & DEVELOPER APPROVAL ENDPOINTS ---
+
+def _require_project_issue(project_id: str, issue_id: str):
+    project_service.inspect_project_topology(project_id)
+    issue = db_repository.get_project_issue(project_id, issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail=f"Issue '{issue_id}' not found for project '{project_id}'")
+    return issue
+
+
+def _read_project_source(project_id: str, rel_file_path: str) -> Optional[str]:
+    extracted = project_service.get_extracted_dir(project_id)
+    target = (extracted / rel_file_path).resolve()
+    if str(target).startswith(str(extracted.resolve())) and target.is_file():
+        return target.read_text(encoding="utf-8", errors="ignore")
+    return None
+
+
+@router.get("/projects/{project_id}/issues")
+async def list_project_issues(project_id: str, run_id: Optional[str] = None):
+    """List all detected issues, severity counts, and approval states for a project."""
+    project_service.inspect_project_topology(project_id)
+    issues = db_repository.get_project_issues(project_id, run_id=run_id)
+    if not issues:
+        from backend.services.analysis_store import analysis_store
+        store_issues = analysis_store.get_issues(project_id)
+        if store_issues:
+            return {
+                "project_id": project_id,
+                "total": len(store_issues),
+                "issues": store_issues,
+            }
+    sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    for iss in issues:
+        key = (iss.severity or "MEDIUM").upper()
+        sev_counts[key] = sev_counts.get(key, 0) + 1
+    return {
+        "project_id": project_id,
+        "total": len(issues),
+        "severity_counts": sev_counts,
+        "confirmed_count": sum(1 for i in issues if i.confirmed),
+        "potential_count": sum(1 for i in issues if not i.confirmed),
+        "issues": [i.model_dump() for i in issues],
+    }
+
+
+@router.get("/projects/{project_id}/issues/{issue_id}")
+async def get_project_issue_detail(project_id: str, issue_id: str):
+    """Retrieve full details, explanation, recommendation, and Q&A history for an issue."""
+    from backend.services.analysis_store import analysis_store
+    issue = db_repository.get_project_issue(project_id, issue_id)
+    if not issue:
+        store_issue = analysis_store.get_issue(issue_id)
+        if store_issue:
+            return store_issue
+        raise HTTPException(status_code=404, detail=f"Issue '{issue_id}' not found for project '{project_id}'")
+    return issue.model_dump()
+
+
+@router.post("/projects/{project_id}/issues/{issue_id}/explain")
+async def explain_project_issue(project_id: str, issue_id: str):
+    """Generate or refresh NVIDIA Nemotron intelligent explanation for a detected issue."""
+    issue = _require_project_issue(project_id, issue_id)
+    full_src = _read_project_source(project_id, issue.file_path)
+    explanation = await explanation_agent.explain_issue(issue, full_file_source=full_src)
+    issue.explanation = explanation
+    db_repository.save_project_issue(issue)
+    return {"project_id": project_id, "issue_id": issue_id, "explanation": explanation.model_dump()}
+
+
+@router.post("/projects/{project_id}/issues/{issue_id}/recommend")
+async def recommend_project_issue(project_id: str, issue_id: str):
+    """Generate or refresh dynamic repair recommendation and unified diff via NVIDIA Nemotron + RAG."""
+    issue = _require_project_issue(project_id, issue_id)
+    full_src = _read_project_source(project_id, issue.file_path)
+    rec = await recommendation_agent.recommend_solution(issue, full_file_source=full_src)
+    issue.recommendation = rec
+    if issue.approval_status == IssueApprovalStatus.ALTERNATIVE_REQUESTED:
+        issue.approval_status = IssueApprovalStatus.AWAITING_APPROVAL
+    db_repository.save_project_issue(issue)
+    return {"project_id": project_id, "issue_id": issue_id, "recommendation": rec.model_dump()}
+
+
+@router.get("/projects/{project_id}/issues/{issue_id}/diff")
+async def get_issue_diff(project_id: str, issue_id: str):
+    """Return original code, recommended code, and unified diff for developer review."""
+    issue = _require_project_issue(project_id, issue_id)
+    if not issue.recommendation:
+        raise HTTPException(status_code=404, detail="No recommendation generated yet for this issue.")
+    return {
+        "project_id": project_id,
+        "issue_id": issue_id,
+        "patch_id": issue.recommendation.patch_id,
+        "target_file": issue.recommendation.target_file,
+        "original_code": issue.recommendation.original_code,
+        "recommended_code": issue.recommendation.recommended_code,
+        "unified_diff": issue.recommendation.unified_diff,
+    }
+
+
+def _apply_and_validate_single_issue(issue, reviewer: str, comment: str):
+    now = datetime.utcnow().isoformat() + "Z"
+    issue.approval_status = IssueApprovalStatus.APPROVED
+    issue.developer_decision = "approved"
+    issue.decision_by = reviewer
+    issue.decision_comment = comment
+    issue.decision_timestamp = now
+    db_repository.save_project_issue(issue)
+
+    ok, mod_files, diff_text, msg = patch_applier.apply_approved_issue(issue)
+    if not ok:
+        issue.approval_status = IssueApprovalStatus.VALIDATION_FAILED
+        issue.validation_results = {"passed": False, "stderr": msg, "gatekeeper_verdict": "APPLY_FAILED"}
+        db_repository.save_project_issue(issue)
+        return issue, False, msg
+
+    issue.patch_applied = True
+    issue.modified_files = mod_files
+    issue.approval_status = IssueApprovalStatus.VALIDATION_RUNNING
+    db_repository.save_project_issue(issue)
+
+    val_res = patch_applier.validate_working_copy_in_sandbox(issue.project_id, mod_files)
+    issue.validation_results = val_res
+    if val_res.get("passed"):
+        issue.approval_status = IssueApprovalStatus.VALIDATION_PASSED
+        try:
+            rag_pipeline.record_run_completion(
+                error_message=issue.root_cause or issue.title,
+                patch_diff=diff_text,
+                repair_description=issue.recommendation.rationale if issue.recommendation else "",
+                source_file=issue.file_path,
+                approved=True,
+            )
+        except Exception:
+            pass
+    else:
+        issue.approval_status = IssueApprovalStatus.VALIDATION_FAILED
+    db_repository.save_project_issue(issue)
+    return issue, bool(val_res.get("passed")), msg
+
+
+@router.post("/projects/{project_id}/issues/{issue_id}/approve")
+async def approve_project_issue(project_id: str, issue_id: str, raw_request: Request, request: IssueDecisionRequest = IssueDecisionRequest()):
+    """Explicit developer approval: applies ONLY this patch to working_copy and validates in sandbox."""
+    issue = db_repository.get_project_issue(project_id, issue_id)
+    if not issue:
+        from backend.services.analysis_store import analysis_store
+        if analysis_store.get_issue(issue_id):
+            from backend.api.analysis_routes import approve_issue, ApproveIssueRequest
+            try:
+                body = await raw_request.json()
+            except Exception:
+                body = {}
+            return await approve_issue(project_id, issue_id, ApproveIssueRequest(approved_by=body.get("approved_by", body.get("reviewer", "developer"))))
+        raise HTTPException(status_code=404, detail=f"Issue '{issue_id}' not found for project '{project_id}'")
+    if not issue.recommendation:
+        raise HTTPException(status_code=400, detail="Cannot approve: no recommendation exists for this issue.")
+    if request.patch_id and request.patch_id != issue.recommendation.patch_id:
+        raise HTTPException(status_code=409, detail="Stale patch_id: recommendation has changed. Please review latest diff.")
+    if issue.patch_applied or issue.approval_status in (
+        IssueApprovalStatus.APPROVED,
+        IssueApprovalStatus.PATCH_APPLIED,
+        IssueApprovalStatus.VALIDATION_PASSED,
+    ):
+        raise HTTPException(status_code=409, detail=f"Issue '{issue_id}' is already {issue.approval_status.value}.")
+
+    updated, passed, msg = _apply_and_validate_single_issue(issue, request.reviewer, request.comment)
+    return {
+        "project_id": project_id,
+        "issue_id": issue_id,
+        "patch_id": updated.recommendation.patch_id if updated.recommendation else None,
+        "approval_status": updated.approval_status.value,
+        "patch_applied": updated.patch_applied,
+        "modified_files": updated.modified_files,
+        "validation_results": updated.validation_results,
+        "message": msg if not passed else "Patch approved, applied to working copy, and verified in sandbox.",
+    }
+
+
+@router.post("/projects/{project_id}/issues/{issue_id}/reject")
+async def reject_project_issue(project_id: str, issue_id: str, raw_request: Request, request: IssueDecisionRequest = IssueDecisionRequest()):
+    """Explicit developer rejection: records decision and ensures patch is NOT applied."""
+    issue = db_repository.get_project_issue(project_id, issue_id)
+    if not issue:
+        from backend.services.analysis_store import analysis_store
+        if analysis_store.get_issue(issue_id):
+            from backend.api.analysis_routes import reject_issue, RejectIssueRequest
+            try:
+                body = await raw_request.json()
+            except Exception:
+                body = {}
+            return await reject_issue(project_id, issue_id, RejectIssueRequest(reviewer=body.get("reviewer", "developer"), reason=body.get("reason", body.get("comment", ""))))
+        raise HTTPException(status_code=404, detail=f"Issue '{issue_id}' not found for project '{project_id}'")
+    if issue.patch_applied:
+        raise HTTPException(status_code=409, detail="Cannot reject: patch has already been applied.")
+
+    now = datetime.utcnow().isoformat() + "Z"
+    issue.approval_status = IssueApprovalStatus.REJECTED
+    issue.developer_decision = "rejected"
+    issue.decision_by = request.reviewer
+    issue.decision_comment = request.comment or "Rejected by developer"
+    issue.decision_timestamp = now
+    db_repository.save_project_issue(issue)
+    return {
+        "project_id": project_id,
+        "issue_id": issue_id,
+        "approval_status": issue.approval_status.value,
+        "patch_applied": False,
+        "message": "Solution rejected. Original project files preserved unchanged.",
+    }
+
+
+@router.post("/projects/{project_id}/issues/{issue_id}/alternative")
+async def request_alternative_solution(project_id: str, issue_id: str, request: AlternativeRequest = AlternativeRequest()):
+    """Ask NVIDIA Nemotron to generate an alternative repair strategy based on developer feedback."""
+    issue = _require_project_issue(project_id, issue_id)
+    if issue.patch_applied:
+        raise HTTPException(status_code=409, detail="Patch already applied for this issue.")
+
+    issue.approval_status = IssueApprovalStatus.ALTERNATIVE_REQUESTED
+    db_repository.save_project_issue(issue)
+
+    full_src = _read_project_source(project_id, issue.file_path)
+    new_rec = await recommendation_agent.generate_alternative(
+        issue=issue,
+        previous_recommendation=issue.recommendation,
+        rejection_feedback=request.feedback,
+        full_file_source=full_src,
+    )
+    issue.recommendation = new_rec
+    issue.approval_status = IssueApprovalStatus.AWAITING_APPROVAL
+    db_repository.save_project_issue(issue)
+    return {
+        "project_id": project_id,
+        "issue_id": issue_id,
+        "approval_status": issue.approval_status.value,
+        "recommendation": new_rec.model_dump(),
+    }
+
+
+@router.post("/projects/{project_id}/issues/approve-selected")
+async def approve_selected_issues(project_id: str, request: BatchApproveRequest):
+    """Apply and validate ONLY the developer-selected issue IDs."""
+    project_service.inspect_project_topology(project_id)
+    if not request.issue_ids:
+        raise HTTPException(status_code=400, detail="No issue_ids provided.")
+
+    results = []
+    for iid in request.issue_ids:
+        issue = db_repository.get_project_issue(project_id, iid)
+        if not issue or not issue.recommendation:
+            results.append({"issue_id": iid, "status": "skipped", "reason": "Issue or recommendation not found"})
+            continue
+        if issue.approval_status in (IssueApprovalStatus.REJECTED, IssueApprovalStatus.VALIDATION_PASSED):
+            results.append({"issue_id": iid, "status": "skipped", "reason": f"Already {issue.approval_status.value}"})
+            continue
+        updated, passed, msg = _apply_and_validate_single_issue(issue, request.reviewer, request.comment)
+        results.append({
+            "issue_id": iid,
+            "approval_status": updated.approval_status.value,
+            "patch_applied": updated.patch_applied,
+            "passed": passed,
+            "message": msg,
+        })
+    return {"project_id": project_id, "results": results}
+
+
+@router.get("/projects/{project_id}/approval-status")
+async def get_project_approval_status(project_id: str):
+    """Return aggregate developer approval & validation status for a project."""
+    project_service.inspect_project_topology(project_id)
+    issues = db_repository.get_project_issues(project_id)
+    counts: Dict[str, int] = {}
+    for iss in issues:
+        val = iss.approval_status.value
+        counts[val] = counts.get(val, 0) + 1
+    export_ready = any(
+        i.patch_applied and i.approval_status == IssueApprovalStatus.VALIDATION_PASSED
+        for i in issues
+    )
+    return {
+        "project_id": project_id,
+        "total_issues": len(issues),
+        "status_counts": counts,
+        "export_ready": export_ready,
+        "issues": [
+            {
+                "issue_id": i.issue_id,
+                "title": i.title,
+                "severity": i.severity,
+                "approval_status": i.approval_status.value,
+                "patch_applied": i.patch_applied,
+            }
+            for i in issues
+        ],
+    }
+
+
+@router.post("/projects/{project_id}/issues/{issue_id}/ask")
+async def ask_ai_about_issue(project_id: str, issue_id: str, request: AskAIRequest):
+    """Answer developer follow-up questions about an issue using the existing NVIDIA Nemotron LLM."""
+    if not request.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    issue = _require_project_issue(project_id, issue_id)
+    full_src = _read_project_source(project_id, issue.file_path)
+    answer = await explanation_agent.answer_question(issue, request.question.strip(), full_file_source=full_src)
+    record = db_repository.record_issue_qa(
+        project_id=project_id,
+        run_id=issue.run_id,
+        issue_id=issue_id,
+        question=request.question.strip(),
+        answer=answer,
+    )
+    return record
+
+
+@router.get("/projects/{project_id}/export-repaired")
+async def export_repaired_project(project_id: str):
+    """Export a repaired ZIP containing ONLY explicitly approved and sandbox-validated patches."""
+    project_service.inspect_project_topology(project_id)
+    issues = db_repository.get_project_issues(project_id)
+    try:
+        zip_path = patch_applier.export_repaired_zip(project_id, issues)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return FileResponse(
+        path=str(zip_path),
+        media_type="application/zip",
+        filename=f"repaired_{project_id}.zip",
+    )
+
 

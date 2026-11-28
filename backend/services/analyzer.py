@@ -14,7 +14,10 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -98,37 +101,34 @@ FRAMEWORK_INDICATORS = {
 
 
 def detect_language(project_root: Path) -> Tuple[str, List[str]]:
-    """Detect primary language and frameworks from actual project files."""
+    """Detect primary language and frameworks from actual project files (pruned os.walk)."""
     lang_scores: Dict[str, int] = {}
     framework_hits: List[str] = []
     all_content: List[str] = []
 
-    for f in project_root.rglob("*"):
-        if not f.is_file():
-            continue
-        rel = str(f.relative_to(project_root))
-        if any(skip in rel for skip in ["node_modules", ".git", "__pycache__", "venv", ".venv", "dist", "build"]):
-            continue
+    for root, dirs, files in os.walk(project_root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".git")]
+        for fname in files:
+            f = Path(root) / fname
+            ext = f.suffix.lower()
+            name = fname.lower()
 
-        ext = f.suffix.lower()
-        name = f.name.lower()
+            for lang, indicators in LANG_INDICATORS.items():
+                for ind in indicators:
+                    if ind.startswith(".") and ext == ind:
+                        lang_scores[lang] = lang_scores.get(lang, 0) + 1
+                    elif not ind.startswith(".") and name == ind.lower():
+                        lang_scores[lang] = lang_scores.get(lang, 0) + 3
 
-        for lang, indicators in LANG_INDICATORS.items():
-            for ind in indicators:
-                if ind.startswith(".") and ext == ind:
-                    lang_scores[lang] = lang_scores.get(lang, 0) + 1
-                elif not ind.startswith(".") and name == ind.lower():
-                    lang_scores[lang] = lang_scores.get(lang, 0) + 3
+            # Sample text for framework detection (cap at 25 files for speed)
+            if len(all_content) < 25 and ext in (".py", ".js", ".ts", ".jsx", ".tsx"):
+                try:
+                    if f.stat().st_size < 200_000:
+                        all_content.append(f.read_text(encoding="utf-8", errors="ignore")[:4096])
+                except Exception:
+                    pass
 
-        # Sample text for framework detection (first 4KB only)
-        if ext in (".py", ".js", ".ts", ".jsx", ".tsx") and f.stat().st_size < 200_000:
-            try:
-                txt = f.read_text(encoding="utf-8", errors="ignore")[:4096]
-                all_content.append(txt)
-            except Exception:
-                pass
-
-    combined = "\n".join(all_content[:20])
+    combined = "\n".join(all_content)
     for fw, patterns in FRAMEWORK_INDICATORS.items():
         if any(p in combined for p in patterns):
             framework_hits.append(fw)
@@ -148,28 +148,25 @@ SKIP_EXTENSIONS = {".pyc", ".pyo", ".class", ".o", ".so", ".dll", ".exe",
 
 def collect_source_files(project_root: Path, language: str) -> Dict[str, List[str]]:
     result = {"source": [], "test": [], "config": [], "dependency": []}
-    for f in sorted(project_root.rglob("*")):
-        if not f.is_file():
-            continue
-        rel = str(f.relative_to(project_root)).replace("\\", "/")
-        parts = set(rel.split("/"))
-        if parts & SKIP_DIRS:
-            continue
-        if f.suffix.lower() in SKIP_EXTENSIONS:
-            continue
-        # Classify
-        name = f.name.lower()
-        if name in ("requirements.txt", "package.json", "pom.xml", "build.gradle",
-                     "go.mod", "cargo.toml", "gemfile", "composer.json", "pipfile",
-                     "pyproject.toml", "setup.py", "setup.cfg"):
-            result["dependency"].append(rel)
-        elif any(x in name for x in ("config", ".env", ".yaml", ".yml", ".toml", ".ini", ".cfg")):
-            result["config"].append(rel)
-        elif any(x in rel for x in ("/test", "/tests", "/spec", "_test.", "_spec.", "test_", "spec_")):
-            result["test"].append(rel)
-        elif f.suffix.lower() in (".py", ".js", ".ts", ".jsx", ".tsx", ".java",
-                                   ".c", ".cpp", ".h", ".go", ".rs", ".rb", ".php"):
-            result["source"].append(rel)
+    for root, dirs, files in os.walk(project_root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for fname in sorted(files):
+            f = Path(root) / fname
+            if f.suffix.lower() in SKIP_EXTENSIONS:
+                continue
+            rel = str(f.relative_to(project_root)).replace("\\", "/")
+            name = fname.lower()
+            if name in ("requirements.txt", "package.json", "pom.xml", "build.gradle",
+                         "go.mod", "cargo.toml", "gemfile", "composer.json", "pipfile",
+                         "pyproject.toml", "setup.py", "setup.cfg"):
+                result["dependency"].append(rel)
+            elif any(x in name for x in ("config", ".env", ".yaml", ".yml", ".toml", ".ini", ".cfg")):
+                result["config"].append(rel)
+            elif any(x in rel for x in ("/test", "/tests", "/spec", "_test.", "_spec.", "test_", "spec_")):
+                result["test"].append(rel)
+            elif f.suffix.lower() in (".py", ".js", ".ts", ".jsx", ".tsx", ".java",
+                                       ".c", ".cpp", ".h", ".go", ".rs", ".rb", ".php"):
+                result["source"].append(rel)
     return result
 
 
@@ -626,9 +623,18 @@ class ProjectAnalyzer:
             lines_of_code=loc,
         )
 
-        # 4. Static analysis
+        # 4. Static analysis (prioritize core src/agent files over .github/examples/docs)
+        def _src_priority(p: str) -> int:
+            low = p.lower()
+            if low.startswith(".github/") or "/examples/" in low or low.startswith("examples/"):
+                return 2
+            if "/src/" in f"/{low}" or "/agents/" in f"/{low}" or "/tools/" in f"/{low}" or "/services/" in f"/{low}":
+                return 0
+            return 1
+
+        prioritized_sources = sorted(file_map["source"], key=_src_priority)
         static_issues: List[CodeIssue] = []
-        for src in file_map["source"][:30]:  # cap to avoid huge projects
+        for src in prioritized_sources[:60]:
             fp = project_root / src
             if not fp.exists():
                 continue
@@ -639,7 +645,7 @@ class ProjectAnalyzer:
 
         # 5. Dependency analysis
         dep_issues: List[CodeIssue] = []
-        for dep in file_map["dependency"]:
+        for dep in file_map["dependency"][:20]:
             fp = project_root / dep
             if not fp.exists():
                 continue
@@ -648,18 +654,23 @@ class ProjectAnalyzer:
             elif dep.endswith("package.json"):
                 dep_issues.extend(analyze_package_json(fp, dep))
 
+        # 5b. Isolated Pytest execution for Python projects with test suites
+        test_issues: List[CodeIssue] = []
+        if language == "python" and file_map["test"]:
+            test_issues = _run_isolated_pytest_for_analyzer(project_root, extracted_path, file_map["test"])
+
         # 6. LLM analysis
         llm_issues: List[CodeIssue] = []
         llm_reasoning = "LLM analysis not configured."
         if self.llm_provider and not self.llm_provider.is_mock_mode:
             llm_issues, llm_reasoning = await llm_analyze_project(
-                project_root, topology, static_issues + dep_issues, self.llm_provider
+                project_root, topology, static_issues + dep_issues + test_issues, self.llm_provider
             )
         elif self.llm_provider:
             # Mock mode: use a labeled placeholder
             llm_reasoning = "[MOCK MODE] LLM reasoning not available without NVIDIA API key."
 
-        all_issues = static_issues + dep_issues + llm_issues
+        all_issues = test_issues + static_issues + dep_issues + llm_issues
 
         # 7. Summary
         crit = sum(1 for i in all_issues if i.severity == "Critical")
@@ -680,6 +691,114 @@ class ProjectAnalyzer:
             dependency_findings=len(dep_issues),
             llm_findings=len(llm_issues),
         )
+
+
+def _run_isolated_pytest_for_analyzer(
+    project_root: Path,
+    extracted_path: str,
+    test_files: Optional[List[str]] = None,
+) -> List[CodeIssue]:
+    """Run pytest on an isolated temp copy of the project to detect real failing tests."""
+    issues: List[CodeIssue] = []
+    # Skip full-repo pytest on huge monorepos (>25 test files) to keep analysis fast (<5s)
+    if test_files and len(test_files) > 25:
+        return issues
+
+    allowed_keys = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP")
+    safe_env = {k: os.environ[k] for k in allowed_keys if k in os.environ}
+    safe_env["PYTHONDONTWRITEBYTECODE"] = "1"
+    safe_env["AEGIS_SANDBOX"] = "1"
+
+    extracted_root = Path(extracted_path)
+    # Only copy lightweight code/config files into temp sandbox (skip huge data/media files)
+    def _ignore_heavy(_dir, names):
+        return [
+            n for n in names
+            if n in SKIP_DIRS or n.endswith((".jsonl", ".csv", ".parquet", ".bin", ".zip", ".png", ".jpg", ".ogg"))
+        ]
+
+    with tempfile.TemporaryDirectory(prefix="aegis_full_pytest_") as tmpdir:
+        work_dir = Path(tmpdir) / "proj"
+        shutil.copytree(project_root, work_dir, ignore=_ignore_heavy)
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", "pytest", "--tb=short", "-q"],
+                cwd=str(work_dir),
+                env=safe_env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            return issues
+
+        if proc.returncode == 0:
+            return issues
+
+        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        sections = re.split(r"(?=^_{3,}\s+.+?\s+_{3,}$)", combined, flags=re.MULTILINE)
+        failure_blocks = [s for s in sections if s.startswith("___")] or [combined]
+
+        for block in failure_blocks:
+            header_m = re.match(r"^_{3,}\s+(.+?)\s+_{3,}$", block.splitlines()[0] if block.splitlines() else "")
+            test_name = header_m.group(1).strip() if header_m else "test_failure"
+            err_m = re.search(r"^E\s+(.+)$", block, re.MULTILINE)
+            err_detail = err_m.group(1).strip() if err_m else "Assertion or runtime failure"
+            refs = re.findall(r"([A-Za-z0-9_./\\-]+\.py):(\d+):", block)
+
+            chosen_rel = None
+            chosen_line: Optional[int] = None
+            for raw_f, raw_l in reversed(refs):
+                norm_f = raw_f.replace("\\", "/").lstrip("./")
+                cand = project_root / norm_f
+                if cand.is_file():
+                    is_test = Path(norm_f).name.startswith("test_") or "/tests/" in f"/{norm_f}"
+                    if not is_test or chosen_rel is None:
+                        chosen_rel = norm_f
+                        chosen_line = int(raw_l)
+                        if not is_test:
+                            break
+
+            if not chosen_rel:
+                first_py = next(project_root.rglob("*.py"), None)
+                chosen_rel = str(first_py.relative_to(project_root)).replace("\\", "/") if first_py else "unknown.py"
+
+            full_file = project_root / chosen_rel
+            snippet = None
+            if full_file.is_file():
+                lines = full_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+                if chosen_line and 1 <= chosen_line <= len(lines):
+                    s_idx = max(0, chosen_line - 6)
+                    e_idx = min(len(lines), chosen_line + 6)
+                    snippet = "\n".join(lines[s_idx:e_idx])
+                else:
+                    snippet = "\n".join(lines[:30])
+
+            # Express file_path relative to extracted_root if wrapper dir was stripped
+            display_path = chosen_rel
+            if project_root != extracted_root and full_file.is_file():
+                display_path = str(full_file.relative_to(extracted_root)).replace("\\", "/")
+
+            is_logic = "AssertionError" in block or "assert " in err_detail
+            issues.append(
+                CodeIssue(
+                    issue_id=f"issue_{uuid.uuid4().hex[:8]}",
+                    title=f"Failing test `{test_name}` ({display_path}" + (f":{chosen_line}`" if chosen_line else "`"),
+                    category="logic" if is_logic else "runtime",
+                    severity="High",
+                    confidence="confirmed",
+                    file_path=display_path,
+                    line_number=chosen_line,
+                    code_snippet=snippet,
+                    explanation=f"Test `{test_name}` failed in isolated sandbox execution: {err_detail}",
+                    root_cause=f"{test_name} failed: {err_detail}",
+                    evidence=[line.strip() for line in block.splitlines()[:10] if line.strip()],
+                    suggested_fix=f"Inspect {display_path} and fix the logic causing `{test_name}` to fail.",
+                    expected_impact="Incorrect behavior verified by failing automated test suite.",
+                    validation_method="Re-run pytest -v in isolated sandbox and verify all tests pass.",
+                )
+            )
+    return issues
 
 
 def _find_entry_points(project_root: Path, source_files: List[str], language: str) -> List[str]:

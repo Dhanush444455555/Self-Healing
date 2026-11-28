@@ -9,14 +9,18 @@ from datetime import datetime
 from backend.database.connection import SessionLocal, init_db
 from backend.database.models import (
     WorkflowRun, ExecutionTraceDB, FailureDB, TestResultDB,
-    PatchHistoryDB, RepairAttemptDB, GatekeeperDecisionDB
+    PatchHistoryDB, RepairAttemptDB, GatekeeperDecisionDB,
+    ProjectIssueDB, IssueQADB
 )
 from backend.database.schemas import (
     WorkflowRunCreate, ExecutionTraceCreate, FailureCreate,
     TestResultCreate, PatchHistoryCreate, RepairAttemptCreate, GatekeeperDecisionCreate
 )
 from backend.database.crud import crud
-from backend.schemas.models import RunResult, RunStatus
+from backend.schemas.models import (
+    RunResult, RunStatus, ProjectIssue, IssueApprovalStatus,
+    ErrorExplanation, RepairRecommendation
+)
 
 class DatabaseRepository:
     def __init__(self):
@@ -265,6 +269,192 @@ class DatabaseRepository:
                 "guardrail_catch_rate": round(mean_catch_rate, 3),
                 "active_swarms": 1
             }
+        finally:
+            session.close()
+
+    # --- PROJECT ISSUE, EXPLANATION, RECOMMENDATION & APPROVAL PERSISTENCE ---
+
+    def _row_to_project_issue(self, session, row: ProjectIssueDB) -> ProjectIssue:
+        qa_rows = session.query(IssueQADB).filter_by(
+            project_id=row.project_id, issue_id=row.issue_id
+        ).order_by(IssueQADB.id.asc()).all()
+        qa_history = [
+            {
+                "id": q.id,
+                "question": q.question,
+                "answer": q.answer,
+                "created_at": q.created_at,
+            }
+            for q in qa_rows
+        ]
+        explanation = ErrorExplanation(**json.loads(row.explanation_json)) if row.explanation_json else None
+        recommendation = RepairRecommendation(**json.loads(row.recommendation_json)) if row.recommendation_json else None
+        modified_files = json.loads(row.modified_files_json) if row.modified_files_json else []
+        validation_results = json.loads(row.validation_results_json) if row.validation_results_json else None
+
+        return ProjectIssue(
+            issue_id=row.issue_id,
+            project_id=row.project_id,
+            run_id=row.run_id,
+            title=row.title,
+            severity=row.severity,
+            category=row.category,
+            confirmed=bool(row.confirmed),
+            file_path=row.file_path,
+            function_name=row.function_name,
+            line_number=row.line_number,
+            original_code=row.original_code or "",
+            stack_trace=row.stack_trace,
+            failed_test_output=row.failed_test_output,
+            root_cause=row.root_cause or "",
+            explanation=explanation,
+            recommendation=recommendation,
+            approval_status=IssueApprovalStatus(row.approval_status),
+            developer_decision=row.developer_decision,
+            decision_by=row.decision_by,
+            decision_comment=row.decision_comment,
+            decision_timestamp=row.decision_timestamp,
+            patch_applied=bool(row.patch_applied),
+            modified_files=modified_files,
+            validation_results=validation_results,
+            qa_history=qa_history,
+            created_at=row.created_at,
+        )
+
+    def save_project_issue(self, issue: ProjectIssue) -> None:
+        session = SessionLocal()
+        try:
+            now = datetime.utcnow().isoformat() + "Z"
+            row = session.query(ProjectIssueDB).filter_by(issue_id=issue.issue_id).first()
+            explanation_json = issue.explanation.model_dump_json() if issue.explanation else None
+            recommendation_json = issue.recommendation.model_dump_json() if issue.recommendation else None
+            alt_json = (
+                json.dumps([a.model_dump() for a in issue.recommendation.alternative_solutions])
+                if issue.recommendation else None
+            )
+            evidence_json = (
+                json.dumps(issue.explanation.confidence_and_evidence.evidence)
+                if issue.explanation else None
+            )
+            patch_id = issue.recommendation.patch_id if issue.recommendation else None
+            status_val = issue.approval_status.value if hasattr(issue.approval_status, "value") else str(issue.approval_status)
+
+            if not row:
+                row = ProjectIssueDB(
+                    issue_id=issue.issue_id,
+                    project_id=issue.project_id,
+                    run_id=issue.run_id,
+                    title=issue.title,
+                    severity=issue.severity,
+                    category=issue.category,
+                    confirmed=issue.confirmed,
+                    file_path=issue.file_path,
+                    function_name=issue.function_name,
+                    line_number=issue.line_number,
+                    original_code=issue.original_code,
+                    stack_trace=issue.stack_trace,
+                    failed_test_output=issue.failed_test_output,
+                    root_cause=issue.root_cause,
+                    explanation_json=explanation_json,
+                    recommendation_json=recommendation_json,
+                    alternative_solutions_json=alt_json,
+                    evidence_json=evidence_json,
+                    patch_id=patch_id,
+                    approval_status=status_val,
+                    developer_decision=issue.developer_decision,
+                    decision_by=issue.decision_by,
+                    decision_comment=issue.decision_comment,
+                    decision_timestamp=issue.decision_timestamp,
+                    patch_applied=issue.patch_applied,
+                    modified_files_json=json.dumps(issue.modified_files),
+                    validation_results_json=json.dumps(issue.validation_results) if issue.validation_results is not None else None,
+                    created_at=issue.created_at,
+                    updated_at=now,
+                )
+                session.add(row)
+            else:
+                row.title = issue.title
+                row.severity = issue.severity
+                row.category = issue.category
+                row.confirmed = issue.confirmed
+                row.file_path = issue.file_path
+                row.function_name = issue.function_name
+                row.line_number = issue.line_number
+                row.original_code = issue.original_code
+                row.stack_trace = issue.stack_trace
+                row.failed_test_output = issue.failed_test_output
+                row.root_cause = issue.root_cause
+                row.explanation_json = explanation_json
+                row.recommendation_json = recommendation_json
+                row.alternative_solutions_json = alt_json
+                row.evidence_json = evidence_json
+                row.patch_id = patch_id
+                row.approval_status = status_val
+                row.developer_decision = issue.developer_decision
+                row.decision_by = issue.decision_by
+                row.decision_comment = issue.decision_comment
+                row.decision_timestamp = issue.decision_timestamp
+                row.patch_applied = issue.patch_applied
+                row.modified_files_json = json.dumps(issue.modified_files)
+                row.validation_results_json = json.dumps(issue.validation_results) if issue.validation_results is not None else None
+                row.updated_at = now
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def get_project_issues(self, project_id: str, run_id: Optional[str] = None) -> List[ProjectIssue]:
+        session = SessionLocal()
+        try:
+            q = session.query(ProjectIssueDB).filter_by(project_id=project_id)
+            if run_id:
+                q = q.filter_by(run_id=run_id)
+            rows = q.order_by(ProjectIssueDB.id.asc()).all()
+            return [self._row_to_project_issue(session, r) for r in rows]
+        finally:
+            session.close()
+
+    def get_project_issue(self, project_id: str, issue_id: str) -> Optional[ProjectIssue]:
+        session = SessionLocal()
+        try:
+            row = session.query(ProjectIssueDB).filter_by(
+                project_id=project_id, issue_id=issue_id
+            ).first()
+            if not row:
+                return None
+            return self._row_to_project_issue(session, row)
+        finally:
+            session.close()
+
+    def record_issue_qa(self, project_id: str, run_id: str, issue_id: str, question: str, answer: str) -> Dict[str, Any]:
+        session = SessionLocal()
+        try:
+            now = datetime.utcnow().isoformat() + "Z"
+            qa = IssueQADB(
+                project_id=project_id,
+                run_id=run_id,
+                issue_id=issue_id,
+                question=question,
+                answer=answer,
+                created_at=now,
+            )
+            session.add(qa)
+            session.commit()
+            session.refresh(qa)
+            return {
+                "id": qa.id,
+                "project_id": project_id,
+                "run_id": run_id,
+                "issue_id": issue_id,
+                "question": question,
+                "answer": answer,
+                "created_at": now,
+            }
+        except Exception:
+            session.rollback()
+            raise
         finally:
             session.close()
 

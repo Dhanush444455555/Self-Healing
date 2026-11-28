@@ -285,8 +285,12 @@ class ProjectService:
         prompts_discovered: List[Dict[str, Any]] = []
 
         common_entrypoint_names = {"main.py", "app.py", "service.py", "agent.py", "server.py", "index.py", "run.py"}
+        skip_dirs = {".git", ".github", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache"}
+        scanned_py_count = 0
+        max_deep_scan_py = 40
 
         for root, dirs, files in os.walk(extracted_dir):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
             for file in files:
                 full_path = Path(root) / file
                 rel_path = str(full_path.relative_to(extracted_dir)).replace("\\", "/")
@@ -298,6 +302,11 @@ class ProjectService:
                         entrypoints.append(rel_path)
                     if file.startswith("test_") or file.endswith("_test.py") or "tests/" in rel_path or "test/" in rel_path:
                         tests.append(rel_path)
+
+                    # Cap deep regex scan so large monorepos (1000+ files) upload in <2s
+                    if scanned_py_count >= max_deep_scan_py:
+                        continue
+                    scanned_py_count += 1
 
                     # Lightweight AST-like pattern scan for functions/prompts
                     try:

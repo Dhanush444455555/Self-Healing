@@ -37,4 +37,20 @@ class WorkflowRouter:
         else:
             return "gatekeeper"
 
+    @staticmethod
+    def route_after_human_approval(state: Dict[str, Any]) -> str:
+        """
+        Route after human approval node:
+        - If an uploaded project requested alternative solutions, route to 'recommend'.
+        - If an uploaded project rejected all issues, route to 'gatekeeper' without applying patches.
+        - Otherwise proceed to 'repair' (demo scenarios or approved project issues).
+        """
+        decisions = state.get("approval_decisions") or {}
+        action = decisions.get("action")
+        if action == "alternative":
+            return "recommend"
+        if action == "reject_all":
+            return "gatekeeper"
+        return "repair"
+
 workflow_router = WorkflowRouter()
