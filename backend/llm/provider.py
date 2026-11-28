@@ -82,12 +82,22 @@ class NVIDIAProvider:
                 stream=True
             )
 
-            collected = []
+            reasoning_chunks = []
+            content_chunks = []
             for chunk in completion:
-                if chunk.choices and chunk.choices[0].delta.content is not None:
-                    collected.append(chunk.choices[0].delta.content)
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                reasoning = getattr(delta, "reasoning_content", None)
+                if reasoning:
+                    reasoning_chunks.append(reasoning)
+                if delta.content is not None:
+                    content_chunks.append(delta.content)
 
-            response_text = "".join(collected)
+            content_text = "".join(content_chunks).strip()
+            reasoning_text = "".join(reasoning_chunks).strip()
+            response_text = content_text if content_text else reasoning_text
+
             duration_ms = (time.time() - start_time) * 1000
             token_tracker.record_call(prompt_tokens=len(prompt)//4, completion_tokens=len(response_text)//4, latency_ms=duration_ms)
             return response_text

@@ -2,8 +2,17 @@
 Aegis-Agent FastAPI Application Entrypoint.
 Multi-Agent Self-Healing Workflow & Sandbox QA Swarm powered by NVIDIA NIM & LangGraph.
 """
+import sys
+from pathlib import Path
+
+# Ensure project root is in sys.path when running as a direct script
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.responses import FileResponse
 from backend.api.routes import router as api_router
 from backend.core.events import event_bus
 from backend.core.config import settings
@@ -26,6 +35,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+from fastapi.staticfiles import StaticFiles
+
+# Serve the AEGIS Command Center frontend at root / and /ui
+FRONTEND_DIR = ROOT_DIR / "frontend"
+FRONTEND_DIST = FRONTEND_DIR / "dist"
+FRONTEND_DIST_ASSETS = FRONTEND_DIST / "assets"
+FRONTEND_INDEX = FRONTEND_DIST / "index.html" if (FRONTEND_DIST / "index.html").exists() else FRONTEND_DIR / "index.html"
+
+if FRONTEND_DIST_ASSETS.exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST_ASSETS)), name="frontend_assets")
+
+@app.get("/", include_in_schema=False)
+@app.get("/ui", include_in_schema=False)
+async def serve_frontend():
+    target = FRONTEND_DIST / "index.html" if (FRONTEND_DIST / "index.html").exists() else FRONTEND_INDEX
+    if target.exists():
+        return FileResponse(target)
+    return {"message": "AEGIS API online. Visit /docs for interactive API documentation."}
 
 # Include contract REST API routes (both with and without /api prefix for frontend flexibility)
 app.include_router(api_router, prefix=settings.API_PREFIX)
