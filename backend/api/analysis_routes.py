@@ -73,18 +73,20 @@ def _extracted_path(project_id: str) -> str:
 @analysis_router.post("/projects/{project_id}/analyze-full")
 async def start_full_analysis(project_id: str, background_tasks: BackgroundTasks):
     """
-    Start intelligent project analysis.
-    Runs in background — poll /analysis for status.
+    Start intelligent project analysis across all swarm agents.
+    Runs in background — poll /analysis for real-time status.
     """
-    _analysis_progress[project_id] = {"status": "running", "message": "Starting analysis…", "percent": 0}
+    _analysis_progress[project_id] = {"status": "running", "message": "Workflow Intake: Ingesting repository…", "percent": 5}
+
+    def _update_prog(pct: int, msg: str):
+        _analysis_progress[project_id] = {"status": "running", "message": msg, "percent": pct}
 
     async def _run():
         try:
-            _analysis_progress[project_id] = {"status": "running", "message": "Detecting language & framework…", "percent": 10}
+            _update_prog(10, "Workflow Intake: Validating repository structure…")
             extracted = _extracted_path(project_id)
-            _analysis_progress[project_id] = {"status": "running", "message": "Running static analysis…", "percent": 30}
-            result = await project_analyzer.analyze(project_id, extracted)
-            _analysis_progress[project_id] = {"status": "running", "message": "Saving results…", "percent": 85}
+            result = await project_analyzer.analyze(project_id, extracted, progress_callback=_update_prog)
+            _update_prog(95, "Gatekeeper: Packaging solutions and patch proposals…")
             analysis_store.save_analysis(project_id, result)
             _analysis_progress[project_id] = {
                 "status": "completed",
@@ -96,7 +98,7 @@ async def start_full_analysis(project_id: str, background_tasks: BackgroundTasks
         except Exception as e:
             _analysis_progress[project_id] = {"status": "error", "message": str(e), "percent": 0}
 
-    background_tasks.add_task(_run)
+    asyncio.create_task(_run())
     return {"project_id": project_id, "status": "running", "message": "Analysis started in background"}
 
 

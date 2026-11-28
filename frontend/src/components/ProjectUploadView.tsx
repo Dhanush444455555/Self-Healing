@@ -213,7 +213,11 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
     setStep('analyzing')
     setError(null)
     setIssues([])
-    setAnalysisProgress({ status: 'running', message: 'Starting analysis…', percent: 0 })
+    setAnalysisProgress({ status: 'running', message: 'Workflow Intake: Ingesting repository…', percent: 10 })
+
+    if (onAnalyzeStarted) {
+      onAnalyzeStarted('run_live', uploadResult.project_id)
+    }
 
     try {
       await apiPost(`/projects/${uploadResult.project_id}/analyze-full`)
@@ -223,7 +227,7 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
       return
     }
 
-    // Poll for completion
+    // Fast real-time polling
     pollRef.current = setInterval(async () => {
       try {
         const data = await apiGet(`/projects/${uploadResult.project_id}/analysis`)
@@ -242,7 +246,7 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
           }
         }
       } catch { /* retry */ }
-    }, 1500)
+    }, 450)
   }
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current) }, [])
@@ -470,16 +474,6 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
                 <button className="btn" onClick={startAnalysis} style={{ background: 'rgba(0,240,255,0.15)', color: 'var(--cy)', borderColor: 'var(--cy)' }}>
                   <Play size={14} /> Start AI Analysis
                 </button>
-                <button
-                  className="btn"
-                  onClick={() => {
-                    if (onAnalyzeStarted) onAnalyzeStarted('run_live', uploadResult.project_id);
-                    if (onSwitchToMonitor) onSwitchToMonitor();
-                  }}
-                  style={{ borderColor: '#8b5cf6', color: '#bca5ff' }}
-                >
-                  👁️ Watch Agents in 3D Monitor
-                </button>
               </>
             )}
             {(file || uploadResult) && <button className="btn" onClick={reset} style={{ color: 'var(--mut)' }}>Reset</button>}
@@ -489,16 +483,60 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
 
       {/* ── STEP: Analyzing ── */}
       {step === 'analyzing' && analysisProgress && (
-        <div className="glass" style={{ padding: 32, textAlign: 'center' }}>
-          <Cpu size={36} style={{ color: 'var(--cy)', marginBottom: 16 }} />
-          <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>AI Analysis in Progress</div>
-          <div style={{ color: 'var(--mut)', fontSize: 13, marginBottom: 20 }}>{analysisProgress.message}</div>
-          <div style={{ height: 6, background: 'rgba(255,255,255,0.08)', borderRadius: 3, maxWidth: 400, margin: '0 auto' }}>
-            <div style={{ height: '100%', width: `${analysisProgress.percent}%`, background: 'var(--cy)', borderRadius: 3, transition: 'width 0.5s' }} />
+        <div className="glass" style={{ padding: 28, textAlign: 'center' }}>
+          <div style={{ display: 'inline-flex', padding: 12, borderRadius: '50%', background: 'rgba(0,229,255,0.08)', border: '1px solid var(--cy)', marginBottom: 12 }}>
+            <Cpu size={32} style={{ color: 'var(--cy)' }} />
           </div>
-          <div style={{ color: 'var(--cy)', fontSize: 12, marginTop: 8 }}>{analysisProgress.percent}%</div>
-          <div style={{ color: 'var(--mut)', fontSize: 11, marginTop: 16 }}>
-            Running: static analysis · dependency check · NVIDIA Nemotron reasoning
+          <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Autonomous AI Swarm Analysis Active</div>
+          <div style={{ color: 'var(--cy)', fontSize: 13, marginBottom: 16, fontWeight: 500 }}>{analysisProgress.message}</div>
+          
+          {/* Multi-Agent Swarm Tracker */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8, maxWidth: 820, margin: '0 auto 20px', textAlign: 'left' }}>
+            {[
+              { id: 'intake', name: 'Intake Agent', icon: '📥', activeAt: 10, desc: 'AST Topology' },
+              { id: 'recon', name: 'Recon Agent', icon: '🔍', activeAt: 30, desc: 'Syntax & Security' },
+              { id: 'redteam', name: 'Red-Team Agent', icon: '⚡', activeAt: 45, desc: 'Adversarial Fuzzing' },
+              { id: 'sentinel', name: 'Prompt Sentinel', icon: '🎯', activeAt: 60, desc: 'Hallucination Audit' },
+              { id: 'forensics', name: 'Forensics Agent', icon: '🔬', activeAt: 75, desc: 'Locus & CWE' },
+              { id: 'patch', name: 'Patch Agent', icon: '🩹', activeAt: 90, desc: 'Defensive Repair' },
+            ].map((ag) => {
+              const isDone = (analysisProgress.percent || 0) > ag.activeAt + 15
+              const isActive = (analysisProgress.percent || 0) >= ag.activeAt && !isDone
+              const isWait = (analysisProgress.percent || 0) < ag.activeAt
+
+              return (
+                <div
+                  key={ag.id}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 6,
+                    background: isActive ? 'rgba(0,229,255,0.12)' : isDone ? 'rgba(34,229,200,0.06)' : 'rgba(255,255,255,0.02)',
+                    border: `1px solid ${isActive ? 'var(--cy)' : isDone ? '#22e5c866' : 'rgba(255,255,255,0.06)'}`,
+                    transition: 'all 0.3s'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                    <span style={{ fontSize: 13 }}>{ag.icon}</span>
+                    <span style={{ fontSize: 9, fontWeight: 700, color: isActive ? 'var(--cy)' : isDone ? '#22e5c8' : 'var(--mut)', textTransform: 'uppercase' }}>
+                      {isActive ? 'Active' : isDone ? 'Passed' : 'Queue'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: isActive ? '#f0f4f8' : '#8899aa' }}>{ag.name}</div>
+                  <div style={{ fontSize: 9, color: 'var(--mut)' }}>{ag.desc}</div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div style={{ height: 6, background: 'rgba(255,255,255,0.08)', borderRadius: 3, maxWidth: 500, margin: '0 auto' }}>
+            <div style={{ height: '100%', width: `${analysisProgress.percent}%`, background: 'linear-gradient(90deg, #00e5ff, #8b5cf6)', borderRadius: 3, transition: 'width 0.3s ease-out' }} />
+          </div>
+          <div style={{ color: 'var(--cy)', fontSize: 13, marginTop: 8, fontWeight: 700 }}>{analysisProgress.percent}%</div>
+          
+          <div style={{ marginTop: 16 }}>
+            <div style={{ color: 'var(--mut)', fontSize: 12 }}>
+              🤖 Agents are working — stay here to see results when done
+            </div>
           </div>
         </div>
       )}

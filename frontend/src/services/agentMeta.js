@@ -56,6 +56,27 @@ export const AGENT_REGISTRY = {
       target: 'execute_tool()'
     }
   },
+  prompt_checker: {
+    id: 'prompt_checker',
+    name: 'Prompt Checker Sentinel Agent',
+    role: 'Adversarial Prompting & Hallucination Audit',
+    engine: 'NVIDIA Nemotron 3.5 Lightning (30B A3B) + LangGraph',
+    icon: '🎯',
+    description: 'Interrogates target agents with challenging prompts from the prompt folder and validates responses for factual hallucinations, jailbreak leaks, and grounding drift.',
+    capabilities: [
+      'Cross-agent adversarial prompt delivery & evaluation',
+      'Atomic factual claim extraction & ground truth audit',
+      'Hallucination Risk Scoring & confidence metrics',
+      'System prompt extraction & delimiter bypass testing'
+    ],
+    sampleArtifact: {
+      type: 'Hallucination & Prompt Audit',
+      evaluatedModel: 'NVIDIA Nemotron 3.5 (30B A3B)',
+      claimsExtracted: 8,
+      hallucinationRate: '0.0% Hallucination (Clean)',
+      verdict: 'PASSED - Strict Grounding'
+    }
+  },
   sandbox: {
     id: 'sandbox',
     name: 'Safe Micro-Sandbox Agent',

@@ -6,6 +6,7 @@ const PIPELINE_ORDER = [
   ['intake', 'Intake'],
   ['recon', 'Recon'],
   ['redteam', 'Red-Team'],
+  ['prompt_checker', 'Prompt Sentinel'],
   ['sandbox', 'Sandbox'],
   ['forensics', 'Forensics'],
   ['patch', 'Patch'],

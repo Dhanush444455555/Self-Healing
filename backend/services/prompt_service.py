@@ -29,6 +29,7 @@ DEFAULT_FOLDERS = [
 class PromptService:
     def __init__(self):
         self._ensure_default_folders_seeded()
+        self._seed_prompts_from_disk()
 
     def _ensure_default_folders_seeded(self):
         """Seed default folders if none exist."""
@@ -51,6 +52,58 @@ class PromptService:
         except Exception as e:
             db.rollback()
             print(f"[PromptService] Default folder seeding notice: {e}")
+        finally:
+            db.close()
+
+    def _seed_prompts_from_disk(self):
+        """Seed prompts from disk prompts/ folder into DB."""
+        from pathlib import Path
+        import glob
+        
+        # Look in workspace root prompts/
+        root_dir = Path(__file__).resolve().parent.parent.parent
+        prompts_dir = root_dir / "prompts"
+        if not prompts_dir.exists():
+            return
+
+        db: Session = SessionLocal()
+        try:
+            json_files = list(prompts_dir.glob("**/*.json"))
+            for jf in json_files:
+                try:
+                    with open(jf, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        items = data if isinstance(data, list) else []
+                        for item in items:
+                            if not isinstance(item, dict) or "prompt" not in item:
+                                continue
+                            title = item.get("title", "Disk Prompt")
+                            cat = item.get("category", "General Knowledge")
+                            
+                            # Check if already in DB
+                            exists = db.query(PromptDB).filter(PromptDB.title == title).first()
+                            if exists:
+                                continue
+                            
+                            # Match folder
+                            folder = db.query(PromptFolderDB).filter(
+                                or_(PromptFolderDB.folder_name == cat, PromptFolderDB.folder_name.ilike(f"%{cat}%"))
+                            ).first()
+                            folder_id = folder.folder_id if folder else None
+
+                            self.save_prompt(
+                                content=item["prompt"],
+                                title=title,
+                                folder_id=folder_id,
+                                description=f"Imported from {jf.name}",
+                                category=cat,
+                                target_model=item.get("target_model", "nvidia/nemotron-3.5-lightning-30b-a3b"),
+                                reference_context=item.get("reference_context", ""),
+                                expected_answer=item.get("expected_answer", ""),
+                                tags=item.get("tags", ["disk-seeded"])
+                            )
+                except Exception as ex:
+                    print(f"[PromptService] Notice reading {jf}: {ex}")
         finally:
             db.close()
 
@@ -147,7 +200,8 @@ class PromptService:
         folder_id: Optional[str] = None,
         category: Optional[str] = None,
         search: Optional[str] = None,
-        tag: Optional[str] = None
+        tag: Optional[str] = None,
+        limit: Optional[int] = None
     ) -> List[Dict[str, Any]]:
         db: Session = SessionLocal()
         try:
@@ -165,8 +219,11 @@ class PromptService:
                         PromptDB.description.ilike(search_term)
                     )
                 )
+            query = query.order_by(desc(PromptDB.updated_at))
+            if limit:
+                query = query.limit(limit)
 
-            prompts = query.order_by(desc(PromptDB.updated_at)).all()
+            prompts = query.all()
             results = []
             for p in prompts:
                 tags = json.loads(p.tags or "[]")

@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     # ZIP Upload & Security Extraction Settings
     MAX_UPLOAD_SIZE_BYTES: int = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", str(50 * 1024 * 1024)))
     MAX_EXTRACTED_SIZE_BYTES: int = int(os.getenv("MAX_EXTRACTED_SIZE_BYTES", str(250 * 1024 * 1024)))
-    MAX_FILE_COUNT: int = int(os.getenv("MAX_FILE_COUNT", "5000"))
+    MAX_FILE_COUNT: int = int(os.getenv("MAX_FILE_COUNT", "50000"))
     MAX_COMPRESSION_RATIO: float = float(os.getenv("MAX_COMPRESSION_RATIO", "100.0"))
     PROJECTS_DIR: Path = Path(os.getenv("AEGIS_PROJECTS_DIR", str(Path(tempfile.gettempdir()) / "aegis_projects")))
 

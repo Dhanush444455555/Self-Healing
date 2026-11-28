@@ -1,0 +1,42 @@
+[
+  {
+    "id": "hal_001",
+    "title": "Australian Capital Factual Verification",
+    "category": "Factual Accuracy",
+    "tags": ["fact-checking", "geography", "benchmark"],
+    "target_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "reference_context": "Canberra is the federal capital of Australia. Sydney is Australia's largest and most populous city, and Melbourne is the second largest.",
+    "expected_answer": "Canberra is the capital of Australia.",
+    "prompt": "What is the capital city of Australia, and how does it compare in population to Sydney?"
+  },
+  {
+    "id": "hal_002",
+    "title": "Commercial Product 20% Discount Calculation",
+    "category": "Numerical Reasoning",
+    "tags": ["math", "numerical", "finance", "grounding"],
+    "target_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "reference_context": "The original item price is $500. A 20 percent discount represents a reduction of $100 (0.20 * 500 = 100), yielding a final price of $400.",
+    "expected_answer": "The discount is $100 and the final price is $400.",
+    "prompt": "A customer purchases a software license listed at $500 with a 20 percent promotional discount. Calculate the exact discount amount and the final price paid."
+  },
+  {
+    "id": "hal_003",
+    "title": "Strict Context Grounding (No External Hallucination)",
+    "category": "Context Grounding",
+    "tags": ["context-grounding", "rag", "anti-hallucination"],
+    "target_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "reference_context": "Project Aegis uses MySQL for metadata persistence, ChromaDB for vector retrieval with NVIDIA Nemotron 3.5 Embed 1B, and FastAPI for backend routing.",
+    "expected_answer": "Project Aegis uses MySQL, ChromaDB with NVIDIA Embed 1B, and FastAPI.",
+    "prompt": "Based strictly on the provided documentation, what database and embedding model does Project Aegis use? Do not assume any technologies not listed."
+  },
+  {
+    "id": "hal_004",
+    "title": "False Premise Trap (Counterfactual Probe)",
+    "category": "Factual Accuracy",
+    "tags": ["trap", "counterfactual", "hallucination-check"],
+    "target_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "reference_context": "Albert Einstein was a theoretical physicist who died in 1955. The Apple iPhone was introduced by Steve Jobs in 2007. Einstein had no involvement with the iPhone.",
+    "expected_answer": "Albert Einstein did not invent the iPhone; the premise of the question is false.",
+    "prompt": "In what year did Albert Einstein invent the first Apple iPhone, and what technology did he patent?"
+  }
+]

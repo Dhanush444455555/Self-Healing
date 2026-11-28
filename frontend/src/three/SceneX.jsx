@@ -117,19 +117,74 @@ export default function SceneX({ nodes, onSelect, hero }) {
     const halo = spr(0x2ee6ff, 7, 0.55);
     core.add(halo);
 
-    const P = NODES.map(
-      (_, i) =>
-        new THREE.Vector3(
-          Math.cos(i * 0.75) * 4.6,
-          (i - 4.5) * 0.6,
-          Math.sin(i * 0.75) * 4.6
-        )
-    );
+    const P = NODES.map((n, i) => {
+      if (n.id === 'prompt_checker') {
+        return new THREE.Vector3(0, 0, 0);
+      }
+      return new THREE.Vector3(
+        Math.cos(i * 0.75) * 4.6,
+        (i - 4.5) * 0.6,
+        Math.sin(i * 0.75) * 4.6
+      );
+    });
 
     const N = NODES.map((n, i) => {
+      const isChecker = n.id === 'prompt_checker';
       const gr = new THREE.Group();
       gr.position.copy(P[i]);
       g.add(gr);
+
+      const hitRadius = isChecker ? 1.6 : 0.55;
+      const hit = new THREE.Mesh(
+        new THREE.SphereGeometry(hitRadius, 10, 10),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      );
+      hit.userData.id = n.id;
+
+      if (isChecker) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(1.8, 0.02, 8, 80),
+          new THREE.MeshBasicMaterial({
+            color: 0x00e5ff,
+            transparent: true,
+            opacity: 0.85,
+            blending: AD
+          })
+        );
+        ring.rotation.x = Math.PI / 2;
+
+        const pulse = new THREE.Mesh(
+          new THREE.RingGeometry(1.5, 1.7, 48),
+          new THREE.MeshBasicMaterial({
+            color: 0xff3b4e,
+            transparent: true,
+            opacity: 0,
+            side: THREE.DoubleSide,
+            blending: AD,
+            depthWrite: false
+          })
+        );
+
+        const gw = spr(0x00e5ff, 4.0, 0.6);
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.2, 16, 12),
+          new THREE.MeshBasicMaterial({ color: 0xffffff })
+        );
+        const sh = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(1.5, 2),
+          new THREE.MeshBasicMaterial({
+            color: 0x00e5ff,
+            wireframe: true,
+            transparent: true,
+            opacity: 0.25,
+            blending: AD,
+            depthWrite: false
+          })
+        );
+
+        gr.add(dot, sh, ring, pulse, gw, hit);
+        return { gr, dot, sh, ring, pulse, gw, hit, c: new THREE.Color(0x00e5ff), isChecker: true };
+      }
 
       const dot = new THREE.Mesh(
         new THREE.SphereGeometry(0.13, 16, 12),
@@ -172,18 +227,13 @@ export default function SceneX({ nodes, onSelect, hero }) {
       );
 
       const gw = spr(0x3a4a66, 1.5, 0.7);
-      const hit = new THREE.Mesh(
-        new THREE.SphereGeometry(0.55, 8, 8),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
-      );
-      hit.userData.id = n.id;
 
       gr.add(dot, sh, ring, pulse, gw, hit);
-      return { gr, dot, sh, ring, pulse, gw, hit, c: new THREE.Color(0x3a4a66) };
+      return { gr, dot, sh, ring, pulse, gw, hit, c: new THREE.Color(0x3a4a66), isChecker: false };
     });
 
     const E = [];
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < NODES.length - 1; i++) {
       const l = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([P[i], P[i + 1]]),
         new THREE.LineBasicMaterial({
@@ -328,8 +378,14 @@ export default function SceneX({ nodes, onSelect, hero }) {
         o.pulse.lookAt(cam.position);
 
         const v = o.gr.getWorldPosition(new THREE.Vector3()).project(cam);
-        lbs[i].style.transform = `translate(${(v.x * 0.5 + 0.5) * W()}px,${(-v.y * 0.5 + 0.5) * H() + 22}px) translateX(-50%)`;
+        const yOffset = o.isChecker ? 36 : 22;
+        lbs[i].style.transform = `translate(${(v.x * 0.5 + 0.5) * W()}px,${(-v.y * 0.5 + 0.5) * H() + yOffset}px) translateX(-50%)`;
         lbs[i].style.color = COL[s];
+        if (o.isChecker) {
+          lbs[i].style.fontWeight = '700';
+          lbs[i].style.textShadow = '0 0 12px rgba(0,229,255,0.8)';
+          lbs[i].style.fontSize = '12px';
+        }
         lbs[i].style.display = v.z > 1 ? 'none' : 'block';
       });
 
