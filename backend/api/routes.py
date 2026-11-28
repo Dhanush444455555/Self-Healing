@@ -7,12 +7,14 @@ import uuid
 import asyncio
 from typing import Optional, Dict, Any, List
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Query, UploadFile, File
 
 from backend.schemas.models import (
     RunResult, RunStatus, DemoRunRequest, ApproveRequest, RejectRequest,
-    WorkflowInput, ReleaseDecision, AgentLog, RAGSearchRequest, RAGIngestRequest
+    WorkflowInput, ReleaseDecision, AgentLog, RAGSearchRequest, RAGIngestRequest,
+    ProjectUploadResponse, ProjectAnalyzeRequest, ProjectAnalyzeResponse
 )
+from backend.services.project_service import project_service
 from backend.schemas.responses import HealthResponse, RunInitiateResponse, DecisionResponse
 from backend.schemas.events import EventType
 from backend.database.repository import db_repository
@@ -347,3 +349,116 @@ async def reject_patch(run_id: str, request: RejectRequest = RejectRequest()):
         "reviewer": request.reviewer,
         "message": "Patch proposal rejected. Rollback verified."
     }
+
+# --- PROJECT ZIP UPLOAD & ANALYSIS ENDPOINTS ---
+
+@router.post("/upload-project", response_model=ProjectUploadResponse)
+async def upload_project(file: UploadFile = File(...)):
+    """
+    Receive and securely extract an uploaded project ZIP archive.
+    - Validates file extension, magic signature, and ZIP integrity.
+    - Enforces upload and extraction size limits (ZIP bomb defense).
+    - Prevents ZIP Slip / path traversal and symlink attacks.
+    - Inspects project topology (entrypoints, tests, tools, prompts).
+    """
+    project_id, zip_path, total_bytes = await project_service.save_and_validate_upload(file)
+    extracted_meta = project_service.extract_zip_safely(zip_path, project_id)
+    topology = project_service.inspect_project_topology(project_id)
+
+    return ProjectUploadResponse(
+        project_id=project_id,
+        filename=file.filename or "project.zip",
+        file_size_bytes=total_bytes,
+        extracted_files_count=extracted_meta["extracted_files_count"],
+        extracted_size_bytes=extracted_meta["extracted_size_bytes"],
+        extraction_status="success",
+        detected_entrypoints=topology["entrypoints"],
+        detected_tests=topology["tests"],
+        file_tree=topology["file_tree"]
+    )
+
+@router.post("/projects/{project_id}/analyze", response_model=ProjectAnalyzeResponse)
+async def analyze_project(
+    project_id: str,
+    request: ProjectAnalyzeRequest = ProjectAnalyzeRequest(),
+    background_tasks: BackgroundTasks = None
+):
+    """
+    Start the Aegis-Agent LangGraph workflow using the extracted project directory.
+    Executes Recon, Testing, Forensics, RAG Memory lookup, Patch synthesis via Nemotron,
+    Sandbox validation, and Release Gatekeeper approval.
+    """
+    topology = project_service.inspect_project_topology(project_id)
+
+    run_id = f"run_{uuid.uuid4().hex[:8]}"
+    now = datetime.utcnow().isoformat() + "Z"
+    scenario = request.scenario or "recoverable_failure"
+    target_service = request.target_service or f"{project_id}_service"
+
+    declared_tools = topology.get("tools_discovered", [])
+    if not declared_tools:
+        declared_tools = [
+            {
+                "name": "project_entrypoint",
+                "file": topology["entrypoints"][0] if topology["entrypoints"] else "main.py",
+                "parameters": ["request"],
+                "dangerous_write": False
+            }
+        ]
+
+    prompt_templates = topology.get("prompts_discovered", [])
+    if not prompt_templates:
+        prompt_templates = [
+            {
+                "name": "system_guard",
+                "content": "You are a reliable agent system. Sanitize inputs and enforce boundaries."
+            }
+        ]
+
+    wf_input = WorkflowInput(
+        workflow_name=f"{project_id}Workflow",
+        target_service=target_service,
+        scenario=scenario,
+        intensity=request.intensity or "high",
+        tools_declared=declared_tools,
+        prompt_templates=prompt_templates
+    )
+
+    initial_run = RunResult(
+        run_id=run_id,
+        scenario=scenario,
+        status=RunStatus.RUNNING,
+        current_stage="intake",
+        project_id=project_id,
+        project_path=topology["extracted_path"],
+        created_at=now,
+        updated_at=now,
+        workflow_input=wf_input
+    )
+
+    db_repository.save_run(initial_run)
+
+    if background_tasks is not None:
+        background_tasks.add_task(workflow_engine.run, initial_run)
+    else:
+        asyncio.create_task(workflow_engine.run(initial_run))
+
+    return {
+        "run_id": run_id,
+        "project_id": project_id,
+        "status": "running",
+        "scenario": scenario,
+        "created_at": now,
+        "message": f"Aegis multi-agent workflow started for project {project_id}"
+    }
+
+@router.get("/projects/{project_id}")
+async def get_project_details(project_id: str):
+    """Retrieve extracted project structure, entrypoints, and discovered endpoints."""
+    return project_service.inspect_project_topology(project_id)
+
+@router.get("/projects")
+async def list_projects():
+    """List all uploaded projects with metadata manifest summaries."""
+    return {"projects": project_service.list_projects()}
+

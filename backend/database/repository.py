@@ -32,7 +32,7 @@ class DatabaseRepository:
             if not db_run:
                 crud.create_workflow_run(session, WorkflowRunCreate(
                     run_id=run.run_id,
-                    project_id="aegis_project",
+                    project_id=getattr(run, "project_id", "default_project") or "default_project",
                     workflow_status=status_str,
                     started_at=run.created_at,
                     total_duration=round(run.metrics.get("mttr_ms", 0.0) / 1000.0, 2),

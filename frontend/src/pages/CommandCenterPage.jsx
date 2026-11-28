@@ -3,8 +3,6 @@ import { NODES, COL, LABEL, SAMPLE } from '../services/constants';
 import { SceneX } from '../three';
 import {
   Pipeline,
-  RedTeamTerminal,
-  ApprovalBanner,
   DiffViewer,
   ReliabilityRings,
   BeforeAfterMetrics,
@@ -24,8 +22,6 @@ export default function CommandCenterPage({
     s,
     sel,
     setSel,
-    sc,
-    setSc,
     txt,
     setTxt,
     fnd,
@@ -59,11 +55,7 @@ export default function CommandCenterPage({
       )}
 
       <Header
-        backendActive={s.backendActive}
-        isRunning={running}
-        scenario={sc}
-        onScenarioChange={setSc}
-        onLaunchSwarm={() => run()}
+        running={running}
         onStartJudge={startJudge}
         onViewInfo={onViewInfo}
         onViewHome={onViewHome}
@@ -73,20 +65,18 @@ export default function CommandCenterPage({
         <Sidebar activeTab={tab} onSelectTab={setTab} />
 
         <main className="main">
-          {s.needs && <ApprovalBanner s={s} onDecide={decide} />}
-
           {tab === 'overview' && <ReliabilityRings hist={hist} />}
 
           {tab === 'monitor' && (
             <>
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <h2>Swarm Pipeline</h2>
+              <div className="row" style={{ justifyContent: 'flex-start' }}>
+                <button className="btn red" onClick={run}>
+                  Inject fault
+                </button>
                 <button className="btn" onClick={reset}>
                   Reset
                 </button>
               </div>
-              <Pipeline nodes={s.nodes} onSelect={setSel} />
-              <RedTeamTerminal s={s} />
               <div className="mon">
                 <div className="stage" style={{ borderColor: failed ? 'var(--red)' : undefined }}>
                   <SceneX nodes={s.nodes} onSelect={setSel} />
@@ -102,14 +92,12 @@ export default function CommandCenterPage({
                       <div className="mono">Latest log: {ns.log || '-'}</div>
                     </>
                   ) : (
-                    <div className="empty">
-                      Click a node to see its status and latest log. Drag to rotate 3D cyber swarm.
-                    </div>
+                    <div className="empty">Click a node to see its status and latest log. Drag to rotate.</div>
                   )}
                 </div>
               </div>
               <div className="glass">
-                <h3 style={{ fontSize: 14, marginBottom: 8 }}>Live Agent Log Stream</h3>
+                <h3 style={{ fontSize: 14, marginBottom: 8 }}>Live agent log</h3>
                 <div className="log mono">
                   {s.logs.length ? (
                     s.logs.map((l, i) => (
@@ -122,7 +110,7 @@ export default function CommandCenterPage({
                       </div>
                     ))
                   ) : (
-                    <div className="empty">No events yet. Choose a scenario and press Launch Swarm.</div>
+                    <div className="empty">No events yet. Press Inject fault.</div>
                   )}
                 </div>
               </div>
@@ -131,26 +119,15 @@ export default function CommandCenterPage({
 
           {tab === 'healing' && (
             <>
-              <h2>Self-Healing Lab</h2>
-              {s.confidence != null && (
-                <div>
-                  <span className="badge" style={{ color: 'var(--grn)', borderColor: 'var(--grn)' }}>
-                    Confidence {Math.round(s.confidence * 100)}%
-                  </span>{' '}
-                  <span style={{ color: 'var(--mut)' }}>{s.rationale}</span>
-                </div>
-              )}
+              <h2>Self-healing lab</h2>
               <div className="glass">
                 {s.failure ? (
                   <>
-                    <div className="err" style={{ fontSize: 18, fontWeight: 700 }}>
-                      {s.failure.type}
-                    </div>
-                    <div style={{ marginTop: 6 }}>{s.failure.cause}</div>
-                    <div className="mono" style={{ color: 'var(--mut)', marginTop: 4 }}>
+                    <div className="err">{s.failure.type}</div>
+                    <div>{s.failure.cause}</div>
+                    <div className="mono" style={{ color: 'var(--mut)' }}>
                       {s.failure.where}
                     </div>
-                    {s.stack && <pre className="pre mono">{s.stack}</pre>}
                     {s.failure.sev && (
                       <div style={{ marginTop: 8 }}>
                         Severity: <b>{s.failure.sev}</b> | Fix: {s.failure.fix}
@@ -165,7 +142,7 @@ export default function CommandCenterPage({
                     )}
                   </>
                 ) : (
-                  <div className="empty">No failure detected yet. Launch a swarm from the header.</div>
+                  <div className="empty">No failure detected yet. Inject a fault from the Workflow Monitor.</div>
                 )}
               </div>
               <DiffViewer diff={s.diff} />
@@ -174,11 +151,11 @@ export default function CommandCenterPage({
 
           {tab === 'auto' && (
             <>
-              <h2>Log Autopilot</h2>
+              <h2>Log autopilot</h2>
               <div className="glass">
                 <p style={{ margin: '0 0 10px', color: 'var(--mut)' }}>
-                  Paste an agent log. Aegis finds the failure, locates the evidence, builds a patch
-                  using NVIDIA Nemotron and moves the workflow to approval, with zero manual intervention.
+                  Paste an agent log. Aegis finds the failure, locates the evidence, builds a patch and moves the
+                  workflow to approval, with no clicks in between.
                 </p>
                 <textarea
                   value={txt}
@@ -198,10 +175,10 @@ export default function CommandCenterPage({
                 />
                 <div className="row" style={{ justifyContent: 'flex-start', marginTop: 10 }}>
                   <button className="btn" disabled={!txt.trim()} onClick={auto}>
-                    Run Autopilot
+                    Run autopilot
                   </button>
                   <button className="btn" onClick={() => setTxt(SAMPLE)}>
-                    Load Sample Log
+                    Load sample log
                   </button>
                 </div>
               </div>
@@ -215,6 +192,10 @@ export default function CommandCenterPage({
                         {h.ev.length} line(s){i === 0 ? ' (fixing this first)' : ''}
                       </div>
                     ))}
+                    <div style={{ color: 'var(--mut)', marginTop: 8 }}>
+                      Analysis uses local pattern rules and fix templates. Patches are not verified until the real
+                      sandbox backend runs them.
+                    </div>
                   </div>
                 ) : (
                   <div className="empty">
@@ -227,11 +208,10 @@ export default function CommandCenterPage({
 
           {tab === 'gate' && (
             <>
-              <h2>Release Gatekeeper</h2>
+              <h2>Release gatekeeper</h2>
               <div className="glass">
-                Patch verified:{' '}
-                <b>{s.nodes.regression.status === 'done' ? 'Yes' : 'No'}</b> | Decision:{' '}
-                <b>{s.decision || (s.needs ? 'Waiting for Operator' : '-')}</b>
+                Patch verified: <b>{s.nodes.regression.status === 'done' ? 'Yes' : 'No'}</b> | Decision:{' '}
+                <b>{s.decision || (s.needs ? 'Waiting' : '-')}</b>
               </div>
               <BeforeAfterMetrics show={!!s.diff} />
               <div className="row" style={{ justifyContent: 'flex-start', marginTop: 14 }}>
@@ -240,14 +220,14 @@ export default function CommandCenterPage({
                   disabled={!s.needs}
                   onClick={() => decide('release_approved')}
                 >
-                  Approve Release
+                  Approve release
                 </button>
                 <button
                   className="btn red"
                   disabled={!s.needs}
                   onClick={() => decide('release_rejected')}
                 >
-                  Reject Patch
+                  Reject patch
                 </button>
               </div>
             </>

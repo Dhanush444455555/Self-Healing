@@ -36,63 +36,62 @@ export function Ring({ v, l, c }) {
 export default function ReliabilityRings({ hist = [] }) {
   const n = hist.length;
   const ms = hist.filter(h => h.mttd != null);
-  const avg = ms.length ? ms.reduce((a, h) => a + h.mttd, 0) / ms.length : 0.31;
+  const avg = ms.length ? ms.reduce((a, h) => a + h.mttd, 0) / ms.length : null;
   const mx = Math.max(1, ...ms.map(h => h.mttd));
 
   return (
     <>
-      <h2>Reliability Overview</h2>
+      <h2>Reliability overview</h2>
       <div style={{ color: 'var(--amb)', fontSize: 13 }}>
-        Measured resilience metrics from self-healing sessions.
+        Computed from the simulated runs in this session. Connect the backend for real metrics.
       </div>
-      <div className="cards">
-        <div className="glass card" style={{ textAlign: 'center' }}>
-          <small style={{ color: 'var(--mut)', textTransform: 'uppercase' }}>
-            Mean Time to Diagnosis
-          </small>
-          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 8 }}>
-            {avg ? `${avg.toFixed(1)} s` : '310 ms'}
-          </div>
-        </div>
-        <Ring
-          v={n ? (hist.filter(h => h.ok).length / n) * 100 : 100}
-          l="Patch Pass Rate (Approved)"
-          c="#22e5c8"
-        />
-        <Ring
-          v={n ? (hist.filter(h => h.blocked).length / n) * 100 : 96}
-          l="Guardrail Catch Rate"
-          c="#00e5ff"
-        />
-      </div>
-      <div className="glass">
-        <h3 style={{ fontSize: 14, marginBottom: 10 }}>Time to Diagnosis per Run</h3>
-        <div
-          className="row"
-          style={{ justifyContent: 'flex-start', alignItems: 'flex-end', height: 120 }}
-        >
-          {(hist.length
-            ? hist
-            : [
-                { mttd: 0.31, ok: true },
-                { mttd: 0.28, ok: true },
-                { mttd: 0.35, ok: true }
-              ]
-          ).map((h, i) => (
-            <div
-              key={i}
-              title={h.mttd != null ? `${h.mttd.toFixed(1)} s` : 'no data'}
-              style={{
-                width: 26,
-                height: `${h.mttd != null ? (h.mttd / (mx || 1)) * 100 : 25}%`,
-                background: h.ok ? '#22e5c8' : '#ff2d3d',
-                borderRadius: 3
-              }}
+      {n ? (
+        <>
+          <div className="cards">
+            <div className="glass card" style={{ textAlign: 'center' }}>
+              <small>Mean time to diagnosis</small>
+              <div>{avg != null ? `${avg.toFixed(1)} s` : '-'}</div>
+            </div>
+            <Ring
+              v={(hist.filter(h => h.ok).length / n) * 100}
+              l="Patch pass rate (approved)"
+              c="#22e5c8"
             />
-          ))}
+            <Ring
+              v={(hist.filter(h => h.blocked).length / n) * 100}
+              l="Guardrail catch rate"
+              c="#00e5ff"
+            />
+          </div>
+          <div className="glass">
+            <h3 style={{ fontSize: 14, marginBottom: 10 }}>Time to diagnosis per run</h3>
+            <div
+              className="row"
+              style={{ justifyContent: 'flex-start', alignItems: 'flex-end', height: 120 }}
+            >
+              {hist.map((h, i) => (
+                <div
+                  key={i}
+                  title={h.mttd != null ? `${h.mttd.toFixed(1)} s` : 'no data'}
+                  style={{
+                    width: 26,
+                    height: `${h.mttd != null ? (h.mttd / mx) * 100 : 4}%`,
+                    background: h.ok ? '#22e5c8' : '#ff2d3d',
+                    borderRadius: 3
+                  }}
+                />
+              ))}
+            </div>
+            <small style={{ color: 'var(--mut)' }}>
+              Green: approved. Red: rejected. {n} run(s).
+            </small>
+          </div>
+        </>
+      ) : (
+        <div className="empty">
+          No completed runs yet. Start Judge mode or Inject fault, then approve or reject the patch.
         </div>
-        <small style={{ color: 'var(--mut)' }}>Green: Approved. Red: Rejected.</small>
-      </div>
+      )}
     </>
   );
 }

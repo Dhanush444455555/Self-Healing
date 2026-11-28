@@ -35,4 +35,11 @@ class Settings(BaseSettings):
     SANDBOX_TIMEOUT_SECONDS: int = 15
     SIMULATED_STEP_DELAY: float = 0.5  # Realistic agent pacing for live UI visualization
 
+    # ZIP Upload & Security Extraction Settings
+    MAX_UPLOAD_SIZE_BYTES: int = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", str(50 * 1024 * 1024)))
+    MAX_EXTRACTED_SIZE_BYTES: int = int(os.getenv("MAX_EXTRACTED_SIZE_BYTES", str(250 * 1024 * 1024)))
+    MAX_FILE_COUNT: int = int(os.getenv("MAX_FILE_COUNT", "5000"))
+    MAX_COMPRESSION_RATIO: float = float(os.getenv("MAX_COMPRESSION_RATIO", "100.0"))
+    PROJECTS_DIR: Path = BASE_DIR / "backend" / "data" / "projects"
+
 settings = Settings()

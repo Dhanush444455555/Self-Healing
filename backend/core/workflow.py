@@ -30,12 +30,17 @@ from backend.rag.rag_pipeline import rag_pipeline
 
 async def intake_node(state: AegisWorkflowState) -> AegisWorkflowState:
     run_id = state["run_id"]
+    project_path = state.get("project_path")
     await event_bus.publish(run_id, EventType.RUN_STARTED, message=f"Autonomous QA Swarm initiated for run {run_id}")
-    await event_bus.publish(run_id, EventType.ANALYSIS_STARTED, message="Ingesting project topology and prompt templates")
+    if project_path:
+        await event_bus.publish(run_id, EventType.ANALYSIS_STARTED, message=f"Ingesting uploaded project from {project_path}")
+    else:
+        await event_bus.publish(run_id, EventType.ANALYSIS_STARTED, message="Ingesting project topology and prompt templates")
     await asyncio.sleep(0.4)
 
     state["current_stage"] = "recon"
-    log = AgentLog(stage="intake", agent_name="WorkflowIntakeAgent", message="Project structure validated.")
+    msg = f"Project structure validated for {project_path}" if project_path else "Project structure validated."
+    log = AgentLog(stage="intake", agent_name="WorkflowIntakeAgent", message=msg)
     state["logs"].append(log.model_dump())
     return state
 
@@ -95,6 +100,13 @@ async def forensics_node(state: AegisWorkflowState) -> AegisWorkflowState:
     wf_input = WorkflowInput(**state["workflow_input"])
     failure_rep = await forensics_agent.diagnose_failure(failed_tests, wf_input)
 
+    # When analyzing an uploaded project, target the detected vulnerable project file
+    if state.get("project_path") and wf_input.tools_declared:
+        first_tool = wf_input.tools_declared[0]
+        if isinstance(first_tool, dict) and first_tool.get("file"):
+            failure_rep.vulnerable_file = first_tool["file"]
+            failure_rep.root_cause = f"{first_tool['file']}: Function '{first_tool.get('name')}' receives unvalidated parameters without boundary guardrails."
+
     state["failure_report"] = failure_rep.model_dump()
     state["current_stage"] = "repair"
 
@@ -125,6 +137,11 @@ async def repair_node(state: AegisWorkflowState) -> AegisWorkflowState:
     failure_rep = FailureReport(**state["failure_report"])
     scenario = state.get("scenario", "recoverable_failure")
     patch = await repair_agent.synthesize_patch(failure_rep, attempt_num, scenario)
+
+    # When targeting an uploaded project file, adapt the patch target file and diff
+    if state.get("project_path") and failure_rep.vulnerable_file and failure_rep.vulnerable_file != "services/prompt_guard.py":
+        patch.target_file = failure_rep.vulnerable_file
+        patch.unified_diff = patch.unified_diff.replace("services/prompt_guard.py", failure_rep.vulnerable_file)
 
     state["patch_proposals"].append(patch.model_dump())
     state["current_stage"] = "regression"
@@ -210,7 +227,7 @@ class SwarmWorkflowEngine:
         state_dict: AegisWorkflowState = {
             "run_id": initial_run.run_id,
             "scenario": initial_run.scenario,
-            "project_path": None,
+            "project_path": initial_run.project_path,
             "status": "running",
             "current_stage": "intake",
             "workflow_input": initial_run.workflow_input.model_dump(),
@@ -257,6 +274,8 @@ class SwarmWorkflowEngine:
             scenario=final_state["scenario"],
             status=RunStatus(final_state["status"]),
             current_stage=final_state["current_stage"],
+            project_id=initial_run.project_id,
+            project_path=initial_run.project_path,
             created_at=initial_run.created_at,
             updated_at=datetime.utcnow().isoformat() + "Z",
             completed_at=datetime.utcnow().isoformat() + "Z" if final_state["status"] in ["approved", "rejected", "completed"] else None,

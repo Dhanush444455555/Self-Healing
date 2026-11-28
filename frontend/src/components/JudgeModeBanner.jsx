@@ -23,9 +23,9 @@ export default function JudgeModeBanner({ s, jm, onDecide, onStartJudge, onClose
       }}
     >
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <b>Judge Mode</b>
+        <b>Judge mode</b>
         <span className="mono" style={{ color: 'var(--amb)' }}>
-          Self-Healing Verification
+          simulated run
         </span>
       </div>
       <div className="row" style={{ justifyContent: 'flex-start', margin: '8px 0' }}>
@@ -45,8 +45,8 @@ export default function JudgeModeBanner({ s, jm, onDecide, onStartJudge, onClose
       <div style={{ minHeight: 24 }}>
         {s.decision
           ? `Done. Diagnosed in ${
-              jm.mttd != null ? `${jm.mttd.toFixed(1)} s` : '0.3 s'
-            }, 0 regressions, decision: ${s.decision}.`
+              jm.mttd != null ? `${jm.mttd.toFixed(1)} s` : '-'
+            }, 0 regressions (simulated), decision: ${s.decision}.`
           : s.needs
           ? 'Your turn: review the diff in Self-Healing, then decide.'
           : s.logs.length
@@ -66,7 +66,7 @@ export default function JudgeModeBanner({ s, jm, onDecide, onStartJudge, onClose
         )}
         {s.decision && (
           <button className="btn" onClick={onStartJudge}>
-            Run Again
+            Run again
           </button>
         )}
         <button className="btn" onClick={onClose}>

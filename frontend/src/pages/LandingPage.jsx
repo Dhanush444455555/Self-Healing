@@ -10,7 +10,7 @@ export default function LandingPage({ nodes, onLaunchCommand, onWatchDemo, onWha
       </div>
       <div className="fg">
         <div className="mono" style={{ color: 'var(--mut)', letterSpacing: '.3em' }}>
-          AEGIS-AGENT // NVIDIA NIM &amp; LANGGRAPH
+          IEEE WIE CODE 2026-27 PRESENTS
         </div>
         <h1>
           YOUR AI AGENTS.
@@ -37,7 +37,7 @@ export default function LandingPage({ nodes, onLaunchCommand, onWatchDemo, onWha
         </div>
       </div>
       <div className="ticker">
-        MISSION CONTROL // ACTIVE DEFENSE &amp; SELF-HEALING QA SWARM
+        PREVIEW - LOCAL DEMO, SIMULATED DATA, NOT LIVE
       </div>
     </div>
   );

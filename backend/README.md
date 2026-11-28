@@ -228,6 +228,10 @@ Seven normalized relational tables track workflow telemetry:
 - `gatekeeper_decisions`: Human and automated deployment verdicts.
 
 ### REST Endpoints Reference
+- `POST /api/upload-project` — Upload complete software project as `.zip`. Streams chunked upload, validates file magic signature (`PK\x03\x04`), prevents ZIP Slip/path traversal & symlink exploits, and isolates extracted source in `data/projects/{project_id}/extracted`.
+- `POST /api/projects/{project_id}/analyze` — Start the Aegis multi-agent self-healing workflow against an uploaded project repository.
+- `GET /api/projects/{project_id}` — Inspect project topology, entrypoints, and discovered tool interfaces.
+- `GET /api/projects` — List uploaded projects and metadata manifests.
 - `GET /api/health` — Service and NVIDIA LLM model status.
 - `GET /api/database/status` — Relational database dialect and table registry.
 - `GET /api/runs` — Paginated workflow run history.
@@ -242,4 +246,18 @@ Seven normalized relational tables track workflow telemetry:
 - `POST /api/rag/ingest` — Ingest failure, repair, or documentation records.
 - `GET /api/rag/status` — ChromaDB vector collection statistics.
 - `GET /api/rag/collections` — Active vector collections and counts.
+
+---
+
+## 10. ZIP Upload & Sandbox Isolation Security
+
+Aegis-Agent enforces strict defense-in-depth security standards when handling untrusted user project uploads:
+
+1. **Streaming Uploads**: Files are read in bounded 1MB chunks to disk, preventing RAM starvation.
+2. **Signature & Integrity Verification**: Magic headers (`b"PK\x03\x04"`, `b"PK\x05\x06"`, `b"PK\x07\x08"`) and CRC32 testzip checks ensure valid archives.
+3. **ZIP Slip & Path Traversal Defense**: All entry paths are normalized with `os.path.commonpath` verification to guarantee no files can escape the designated project directory.
+4. **Symlink & Device Blocking**: Symbolic links, FIFOs, and character/block device entries are rejected immediately.
+5. **ZIP Bomb Defense**: Enforces strict uncompressed size limits (`MAX_EXTRACTED_SIZE_BYTES=250MB`), file count limits (`MAX_FILE_COUNT=5000`), and compression ratio thresholds.
+6. **Execution Isolation**: Extracted untrusted code is never executed directly on the host; evaluations run inside isolated micro-sandboxes.
+
 

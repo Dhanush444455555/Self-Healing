@@ -161,6 +161,8 @@ class RunResult(BaseModel):
     scenario: str
     status: RunStatus = RunStatus.PENDING
     current_stage: str = "init"
+    project_id: Optional[str] = "default_project"
+    project_path: Optional[str] = None
     created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
     updated_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
     completed_at: Optional[str] = None
@@ -196,6 +198,45 @@ class ApproveRequest(BaseModel):
 class RejectRequest(BaseModel):
     reviewer: str = "SecurityAdmin"
     reason: str = "Rejected by security policy. Rollback initiated."
+
+# ZIP Upload & Project Analysis Schemas
+class ProjectUploadResponse(BaseModel):
+    project_id: str
+    filename: str
+    file_size_bytes: int
+    extracted_files_count: int
+    extracted_size_bytes: int
+    extraction_status: str = "success"
+    detected_entrypoints: List[str] = Field(default_factory=list)
+    detected_tests: List[str] = Field(default_factory=list)
+    file_tree: List[str] = Field(default_factory=list)
+    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
+
+class ProjectAnalyzeRequest(BaseModel):
+    scenario: Optional[str] = "recoverable_failure"
+    target_service: Optional[str] = None
+    intensity: Optional[str] = "high"
+    custom_instructions: Optional[str] = None
+
+class ProjectAnalyzeResponse(BaseModel):
+    run_id: str
+    project_id: str
+    status: str = "running"
+    scenario: str
+    created_at: str
+    message: str
+
+class ProjectInfo(BaseModel):
+    project_id: str
+    original_filename: str
+    file_size_bytes: int
+    extracted_files_count: int
+    extracted_size_bytes: int
+    entrypoints: List[str] = Field(default_factory=list)
+    tests: List[str] = Field(default_factory=list)
+    file_tree: List[str] = Field(default_factory=list)
+    extracted_path: str
+    created_at: str
 
 # Backwards compatibility alias for Member 1 state store
 RunState = RunResult

@@ -18,7 +18,7 @@ export default function BeforeAfterMetrics({ show }) {
   return (
     <div className="glass">
       <div style={{ color: 'var(--amb)', fontSize: 13 }}>
-        Measured resilience metrics: Red is before the patch, green is after.
+        Sample values for the simulated demo, not measured. Red is before the patch, green is after.
       </div>
       {BAR.map(([l, b, a, good, nb, na]) => {
         const m = Math.max(nb, na);
