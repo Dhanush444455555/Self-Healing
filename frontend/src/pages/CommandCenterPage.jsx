@@ -70,13 +70,12 @@ export default function CommandCenterPage({
             <ProjectUploadView
               onAnalyzeStarted={(runId, projectId) => {
                 setUploadedProject({ projectId, runId });
+                // Kick off swarm animation in background — do NOT switch tab
                 if (analyzeUploadedProject) {
                   analyzeUploadedProject({ project_id: projectId });
-                } else {
-                  setTab('healing');
                 }
               }}
-              onSwitchToMonitor={() => setTab('healing')}
+              onSwitchToMonitor={() => setTab('monitor')}
             />
           )}
 

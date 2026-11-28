@@ -474,16 +474,6 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
                 <button className="btn" onClick={startAnalysis} style={{ background: 'rgba(0,240,255,0.15)', color: 'var(--cy)', borderColor: 'var(--cy)' }}>
                   <Play size={14} /> Start AI Analysis
                 </button>
-                <button
-                  className="btn"
-                  onClick={() => {
-                    if (onAnalyzeStarted) onAnalyzeStarted('run_live', uploadResult.project_id);
-                    if (onSwitchToMonitor) onSwitchToMonitor();
-                  }}
-                  style={{ borderColor: '#8b5cf6', color: '#bca5ff' }}
-                >
-                  👁️ Watch Agents in 3D Monitor
-                </button>
               </>
             )}
             {(file || uploadResult) && <button className="btn" onClick={reset} style={{ color: 'var(--mut)' }}>Reset</button>}
@@ -544,13 +534,9 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
           <div style={{ color: 'var(--cy)', fontSize: 13, marginTop: 8, fontWeight: 700 }}>{analysisProgress.percent}%</div>
           
           <div style={{ marginTop: 16 }}>
-            <button
-              className="btn"
-              onClick={() => onSwitchToMonitor && onSwitchToMonitor()}
-              style={{ fontSize: 12, borderColor: '#8b5cf6', color: '#bca5ff' }}
-            >
-              👁️ Watch 3D Agent Swarm Orbiting
-            </button>
+            <div style={{ color: 'var(--mut)', fontSize: 12 }}>
+              🤖 Agents are working — stay here to see results when done
+            </div>
           </div>
         </div>
       )}
