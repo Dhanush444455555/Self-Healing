@@ -46,6 +46,7 @@ class ExportService:
         modified_files: List[str],
         repaired_issues: int,
         gatekeeper_decision: str,
+        validation_summary: Optional[Dict] = None,
     ) -> Dict:
         """
         Package the working copy into a repaired ZIP.
@@ -71,6 +72,7 @@ class ExportService:
             "modified_files": modified_files,
             "repaired_issues": repaired_issues,
             "gatekeeper_decision": gatekeeper_decision,
+            "validation_summary": validation_summary or {},
             "aegis_version": "1.0.0"
         }
 

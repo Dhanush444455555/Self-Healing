@@ -119,6 +119,15 @@ export const api = {
     const res = await fetch('/api/projects');
     return await res.json();
   },
+  askExplainableAI: async (question, projectId = null, context = {}) => {
+    const res = await fetch('/api/explainable-ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, project_id: projectId, context })
+    });
+    if (!res.ok) throw new Error(`Explainable AI error: ${res.statusText}`);
+    return await res.json();
+  },
   getProjectIssues: async (projectId, runId = null) => {
     const q = runId ? `?run_id=${encodeURIComponent(runId)}` : '';
     const res = await fetch(`/api/projects/${projectId}/issues${q}`);

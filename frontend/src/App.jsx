@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAegisSwarm } from './hooks/useAegisSwarm';
 import { LandingPage, RobotGuidePage, CommandCenterPage } from './pages';
+import { ExplainableAIChatbot } from './components';
 
 export default function App() {
   const [view, setView] = useState('landing');
@@ -11,41 +12,38 @@ export default function App() {
     if (targetTab) setTab(targetTab);
   });
 
-  if (view === 'info') {
-    return (
-      <RobotGuidePage
-        onLaunch={() => setView('command')}
-        onHome={() => setView('landing')}
-      />
-    );
-  }
-
-  if (view === 'landing') {
-    return (
-      <LandingPage
-        nodes={swarm.s.nodes}
-        onLaunchCommand={() => setView('command')}
-        onUpload={() => {
-          setView('command');
-          setTab('upload');
-        }}
-        onWatchDemo={() => {
-          setView('command');
-          swarm.run();
-        }}
-        onWhatAegisDoes={() => setView('info')}
-      />
-    );
-  }
-
   return (
-    <CommandCenterPage
-      tab={tab}
-      setTab={setTab}
-      swarm={swarm}
-      onViewHome={() => setView('landing')}
-      onViewInfo={() => setView('info')}
-      onViewUpload={() => setTab('upload')}
-    />
+    <>
+      {view === 'info' ? (
+        <RobotGuidePage
+          onLaunch={() => setView('command')}
+          onHome={() => setView('landing')}
+        />
+      ) : view === 'landing' ? (
+        <LandingPage
+          nodes={swarm.s.nodes}
+          onLaunchCommand={() => setView('command')}
+          onUpload={() => {
+            setView('command');
+            setTab('upload');
+          }}
+          onWatchDemo={() => {
+            setView('command');
+            swarm.run();
+          }}
+          onWhatAegisDoes={() => setView('info')}
+        />
+      ) : (
+        <CommandCenterPage
+          tab={tab}
+          setTab={setTab}
+          swarm={swarm}
+          onViewHome={() => setView('landing')}
+          onViewInfo={() => setView('info')}
+          onViewUpload={() => setTab('upload')}
+        />
+      )}
+      <ExplainableAIChatbot swarm={swarm} activeView={view} activeTab={tab} />
+    </>
   );
 }

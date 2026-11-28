@@ -717,10 +717,28 @@ export function ProjectUploadView({ onAnalyzeStarted, onSwitchToMonitor }: Props
                 ))}
               </div>
             )}
+            {validation.test_check === 'failed' && validation.test_output && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: 11, color: 'var(--red)', marginBottom: 4 }}>FAILING TEST DETAILS</div>
+                <pre className="mono" style={{ background: 'rgba(255,40,40,0.08)', border: '1px solid rgba(255,40,40,0.25)', borderRadius: 6, padding: '8px 10px', fontSize: 11, maxHeight: 180, overflow: 'auto', margin: 0 }}>
+                  {validation.test_output}
+                </pre>
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: 10 }}>
-            <button className="btn" onClick={exportZip} disabled={isExporting} style={{ background: 'rgba(0,200,100,0.15)', color: '#00cc77', borderColor: '#00cc77' }}>
+            <button
+              className="btn"
+              onClick={exportZip}
+              disabled={isExporting || validation.gatekeeper_decision !== 'APPROVED'}
+              style={{
+                background: validation.gatekeeper_decision === 'APPROVED' ? 'rgba(0,200,100,0.15)' : 'rgba(255,255,255,0.04)',
+                color: validation.gatekeeper_decision === 'APPROVED' ? '#00cc77' : 'var(--mut)',
+                borderColor: validation.gatekeeper_decision === 'APPROVED' ? '#00cc77' : 'rgba(255,255,255,0.12)',
+                cursor: validation.gatekeeper_decision === 'APPROVED' ? 'pointer' : 'not-allowed'
+              }}
+            >
               {isExporting ? <><Loader2 size={14} /> Packaging…</> : <><PackageCheck size={14} /> Generate Repaired ZIP</>}
             </button>
             <button className="btn" onClick={() => setStep('review')} style={{ color: 'var(--mut)' }}>← Back to Review</button>

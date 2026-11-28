@@ -3,12 +3,9 @@ import React from 'react';
 const TABS = [
   ['overview', 'Overview'],
   ['upload', 'ZIP Upload'],
-<<<<<<< HEAD
   ['prompts', '📚 Prompt Library'],
   ['hallucination', '🔬 Hallucination Agent'],
   ['auto', 'Log Autopilot'],
-=======
->>>>>>> 1a0ff41 (feat: intelligent error explanation, dynamic repair, developer approval, fast analysis & dynamic ZIP export)
   ['monitor', 'Workflow Monitor'],
   ['healing', 'Self-Healing'],
   ['gate', 'Release Gatekeeper']

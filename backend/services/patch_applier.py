@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Tuple
 from backend.agents.recommendation_agent import compute_unified_diff
 from backend.schemas.models import IssueApprovalStatus, ProjectIssue
 from backend.services.project_service import project_service
+from backend.services.smart_remediator import is_comment_only_patch
 
 _ALLOWED_ENV_KEYS = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP")
 
@@ -82,6 +83,9 @@ class PatchApplierService:
             updated_full = original_full.replace(issue.recommendation.original_code, rec_code, 1)
         else:
             updated_full = rec_code
+
+        if is_comment_only_patch(original_full, updated_full):
+            return False, [], "", "Refused: comment-only or no-op patch cannot be applied as a repair."
 
         # Write only to working_copy (original extracted/ and archive.zip remain untouched)
         target_path.write_text(updated_full, encoding="utf-8")
@@ -149,7 +153,7 @@ class PatchApplierService:
 
             try:
                 proc = subprocess.run(
-                    [sys.executable, "-m", "pytest", "-v", "--tb=short"],
+                    [sys.executable, "-m", "pytest", "-p", "no:langsmith", "-v", "--tb=short"],
                     cwd=str(sandbox_proj),
                     env=_restricted_env(),
                     capture_output=True,

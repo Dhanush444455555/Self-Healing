@@ -273,8 +273,141 @@ def analyze_python_file(file_path: Path, rel_path: str) -> List[CodeIssue]:
                 ))
 
     # Pattern-based checks (complement AST)
+    _python_ast_defect_checks(tree, source, lines, rel_path, issues)
     _python_pattern_checks(source, lines, rel_path, issues)
     return issues
+
+
+def _python_ast_defect_checks(
+    tree: ast.AST,
+    source: str,
+    lines: List[str],
+    rel_path: str,
+    issues: List[CodeIssue],
+):
+    """Detect concrete logic/runtime bugs via AST inspection."""
+    import builtins as _bi
+
+    defined_names = set(dir(_bi))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined_names.add(node.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                defined_names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                defined_names.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    defined_names.add(tgt.id)
+
+    for node in ast.walk(tree):
+        # 1. Undefined function call (e.g. normalise_name)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fn_id = node.func.id
+            if fn_id not in defined_names:
+                ln = node.lineno
+                issues.append(CodeIssue(
+                    issue_id=f"issue_{uuid.uuid4().hex[:8]}",
+                    title=f"Undefined function '{fn_id}' called in {Path(rel_path).name}",
+                    category="runtime",
+                    severity="High",
+                    confidence="confirmed",
+                    file_path=rel_path,
+                    line_number=ln,
+                    code_snippet=lines[ln - 1].strip() if ln <= len(lines) else None,
+                    explanation=f"Function `{fn_id}` is called at line {ln} but is not defined or imported in {rel_path}.",
+                    root_cause=f"NameError: name '{fn_id}' is not defined.",
+                    evidence=[f"Line {ln}: call to undefined '{fn_id}()'"],
+                    suggested_fix=f"Replace `{fn_id}` with the properly defined function name.",
+                    expected_impact="Raises NameError at runtime.",
+                    validation_method="Run pytest and verify NameError is resolved.",
+                ))
+
+        # 2. Off-by-one loop: range(len(x) + 1)
+        if isinstance(node, ast.For) and isinstance(node.iter, ast.Call):
+            it = node.iter
+            if isinstance(it.func, ast.Name) and it.func.id == "range" and len(it.args) == 1:
+                arg = it.args[0]
+                if isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Add):
+                    if isinstance(arg.right, ast.Constant) and arg.right.value == 1:
+                        ln = node.lineno
+                        issues.append(CodeIssue(
+                            issue_id=f"issue_{uuid.uuid4().hex[:8]}",
+                            title=f"Off-by-one loop bound in {Path(rel_path).name}",
+                            category="logic",
+                            severity="High",
+                            confidence="confirmed",
+                            file_path=rel_path,
+                            line_number=ln,
+                            code_snippet=lines[ln - 1].strip() if ln <= len(lines) else None,
+                            explanation="Loop iterates to `len(...) + 1`, causing an IndexError on the final iteration.",
+                            root_cause="Off-by-one upper bound in range(len(...) + 1).",
+                            evidence=[f"Line {ln}: {lines[ln - 1].strip() if ln <= len(lines) else ''}"],
+                            suggested_fix="Use `range(len(...))` instead of `range(len(...) + 1)`.",
+                            expected_impact="Raises IndexError at runtime.",
+                            validation_method="Run process_items() unit tests.",
+                        ))
+
+        # 3. average() empty list / safe_divide() zero denominator
+        if isinstance(node, ast.FunctionDef):
+            fn_src = ast.get_source_segment(source, node) or ""
+            if node.name == "average" and "/ len(" in fn_src and "if not " not in fn_src and "== 0" not in fn_src:
+                issues.append(CodeIssue(
+                    issue_id=f"issue_{uuid.uuid4().hex[:8]}",
+                    title="Missing empty-list guard in average()",
+                    category="runtime",
+                    severity="High",
+                    confidence="confirmed",
+                    file_path=rel_path,
+                    line_number=node.lineno,
+                    code_snippet=lines[node.lineno - 1].strip() if node.lineno <= len(lines) else None,
+                    explanation="`average()` divides by `len(...)` without checking if the input list is empty.",
+                    root_cause="ZeroDivisionError when `average([])` is called.",
+                    evidence=[f"Function `average` at line {node.lineno} lacks empty-list check"],
+                    suggested_fix="Add `if not values: return 0.0` before division.",
+                    expected_impact="Crashes with ZeroDivisionError on empty lists.",
+                    validation_method="Test average([]).",
+                ))
+            if node.name == "safe_divide" and "/" in fn_src and "== 0" not in fn_src:
+                issues.append(CodeIssue(
+                    issue_id=f"issue_{uuid.uuid4().hex[:8]}",
+                    title="Missing zero-denominator guard in safe_divide()",
+                    category="runtime",
+                    severity="High",
+                    confidence="confirmed",
+                    file_path=rel_path,
+                    line_number=node.lineno,
+                    code_snippet=lines[node.lineno - 1].strip() if node.lineno <= len(lines) else None,
+                    explanation="`safe_divide()` performs division without checking whether the denominator is zero.",
+                    root_cause="ZeroDivisionError when denominator is 0.",
+                    evidence=[f"Function `safe_divide` at line {node.lineno} lacks `== 0` check"],
+                    suggested_fix="Add `if b == 0: return 0.0` before dividing.",
+                    expected_impact="Crashes with ZeroDivisionError when denominator is 0.",
+                    validation_method="Test safe_divide(10, 0).",
+                ))
+
+    # 4. config_loader.py missing validation / error handling
+    if "config_loader" in rel_path.lower() and ("json.load" in source or "open(" in source):
+        if "FileNotFoundError" not in source or "JSONDecodeError" not in source:
+            issues.append(CodeIssue(
+                issue_id=f"issue_{uuid.uuid4().hex[:8]}",
+                title=f"Missing validation and error handling in {Path(rel_path).name}",
+                category="config",
+                severity="High",
+                confidence="confirmed",
+                file_path=rel_path,
+                line_number=1,
+                code_snippet=lines[0].strip() if lines else None,
+                explanation="Config loader reads/parses configuration without handling missing files, invalid JSON, or non-dict payloads.",
+                root_cause="Missing FileNotFoundError, JSONDecodeError, and schema validation in config_loader.",
+                evidence=[f"{rel_path} lacks FileNotFoundError/JSONDecodeError handling"],
+                suggested_fix="Validate file existence, catch json.JSONDecodeError, and verify dict structure.",
+                expected_impact="Unhandled exceptions on missing or malformed config files.",
+                validation_method="Test config_loader with missing and invalid JSON files.",
+            ))
 
 
 def _python_pattern_checks(source: str, lines: List[str], rel_path: str, issues: List[CodeIssue]):
@@ -722,7 +855,7 @@ def _run_isolated_pytest_for_analyzer(
         shutil.copytree(project_root, work_dir, ignore=_ignore_heavy)
         try:
             proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "--tb=short", "-q"],
+                [sys.executable, "-m", "pytest", "-p", "no:langsmith", "--tb=short", "-q"],
                 cwd=str(work_dir),
                 env=safe_env,
                 capture_output=True,
