@@ -14,6 +14,8 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import FileResponse
 from backend.api.routes import router as api_router
+from backend.api.analysis_routes import analysis_router
+from backend.services.analysis_store import init_analysis_db
 from backend.core.events import event_bus
 from backend.core.config import settings
 from backend.database.connection import init_db
@@ -26,6 +28,7 @@ app = FastAPI(
 
 # Initialize database schema
 init_db()
+init_analysis_db()
 
 # Enable CORS for frontend connectivity
 app.add_middleware(
@@ -58,6 +61,8 @@ async def serve_frontend():
 # Include contract REST API routes (both with and without /api prefix for frontend flexibility)
 app.include_router(api_router, prefix=settings.API_PREFIX)
 app.include_router(api_router)
+# Analysis, Approval, Patch, Export routes
+app.include_router(analysis_router)
 
 # WebSocket endpoint matching shared contract: WS /ws/runs/{run_id}
 @app.websocket("/ws/runs/{run_id}")

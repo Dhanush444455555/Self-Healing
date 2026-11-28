@@ -8,3 +8,5 @@ export { default as JudgeModeBanner } from './JudgeModeBanner';
 export { default as Header } from './Header';
 export { default as Sidebar } from './Sidebar';
 export { ProjectUploadView } from './ProjectUploadView';
+export { default as AgentInspectorCard } from './AgentInspectorCard';
+export { default as AgentPipelineBar } from './AgentPipelineBar';

@@ -8,9 +8,12 @@ import {
   BeforeAfterMetrics,
   JudgeModeBanner,
   Header,
-  Sidebar
+  Sidebar,
+  AgentInspectorCard,
+  AgentPipelineBar
 } from '../components';
 import { ProjectUploadView } from '../components/ProjectUploadView';
+import { AGENT_REGISTRY } from '../services/agentMeta';
 
 export default function CommandCenterPage({
   tab,
@@ -35,14 +38,20 @@ export default function CommandCenterPage({
     reset,
     auto,
     decide,
-    startJudge
+    startJudge,
+    analyzeUploadedProject
   } = swarm;
 
   const running = Object.values(s.nodes).some(n => n.status === 'running');
   const failed = Object.values(s.nodes).some(n => n.status === 'failed');
 
-  const node = NODES.find(n => n.id === sel);
-  const ns = sel && s.nodes[sel];
+  // Determine currently active agent node
+  const activeRunningNode = Object.keys(s.nodes).find(k => s.nodes[k].status === 'running');
+  const activeFailedNode = Object.keys(s.nodes).find(k => s.nodes[k].status === 'failed');
+  const activeWaitNode = Object.keys(s.nodes).find(k => s.nodes[k].status === 'wait');
+
+  // Auto-focus active agent if none manually clicked
+  const effectiveSel = sel || activeRunningNode || activeFailedNode || activeWaitNode || 'recon';
 
   return (
     <div>
@@ -73,8 +82,8 @@ export default function CommandCenterPage({
           {tab === 'upload' && (
             <ProjectUploadView
               onAnalyzeStarted={(runId, projectId) => {
-                if (swarm.analyzeUploadedProject) {
-                  swarm.analyzeUploadedProject({ project_id: projectId });
+                if (analyzeUploadedProject) {
+                  analyzeUploadedProject({ project_id: projectId });
                 } else {
                   setTab('monitor');
                 }
@@ -85,48 +94,107 @@ export default function CommandCenterPage({
 
           {tab === 'monitor' && (
             <>
-              <div className="row" style={{ justifyContent: 'flex-start' }}>
+              {/* Clean Actions Toolbar */}
+              <div className="row" style={{ justifyContent: 'flex-start', alignItems: 'center', gap: 10 }}>
                 <button className="btn red" onClick={run}>
-                  Inject fault
+                  Inject fault & heal
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    if (analyzeUploadedProject) {
+                      analyzeUploadedProject({
+                        detected_entrypoints: ['agent_graph.py'],
+                        extracted_files_count: 21
+                      });
+                    } else {
+                      run();
+                    }
+                  }}
+                >
+                  Analyze codebase
                 </button>
                 <button className="btn" onClick={reset}>
                   Reset
                 </button>
+
+                {running && (
+                  <div
+                    style={{
+                      marginLeft: 'auto',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 12,
+                      color: 'var(--cy)',
+                      fontWeight: 600
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: 'var(--cy)'
+                      }}
+                    />
+                    <span>Active: {AGENT_REGISTRY[activeRunningNode]?.name || 'Agent Swarm'}</span>
+                  </div>
+                )}
               </div>
-              <div className="mon">
-                <div className="stage" style={{ borderColor: failed ? 'var(--red)' : undefined }}>
+
+              {/* Clean Agent Lifecycle Bar without scrollbars */}
+              <AgentPipelineBar
+                nodesState={s.nodes}
+                selectedNodeId={effectiveSel}
+                onSelectNode={setSel}
+              />
+
+              {/* 3D Scene + Pixel-Perfect Aligned Agent Inspector Card */}
+              <div className="mon" style={{ gridTemplateColumns: '1fr 320px', alignItems: 'stretch' }}>
+                <div className="stage" style={{ borderColor: failed ? 'var(--red)' : undefined, height: 460 }}>
                   <SceneX nodes={s.nodes} onSelect={setSel} />
                   <div className="vig" />
                 </div>
-                <div className="glass">
-                  {node ? (
-                    <>
-                      <h3 style={{ fontSize: 16 }}>{node.label}</h3>
-                      <p style={{ color: COL[ns.status], margin: '8px 0' }}>
-                        {LABEL[ns.status]}
-                      </p>
-                      <div className="mono">Latest log: {ns.log || '-'}</div>
-                    </>
-                  ) : (
-                    <div className="empty">Click a node to see its status and latest log. Drag to rotate.</div>
-                  )}
+
+                <div style={{ height: 460 }}>
+                  <AgentInspectorCard
+                    selectedNodeId={effectiveSel}
+                    nodesState={s.nodes}
+                    activeNodeId={activeRunningNode || activeFailedNode}
+                  />
                 </div>
               </div>
+
+              {/* Clean Live Agent Log */}
               <div className="glass">
-                <h3 style={{ fontSize: 14, marginBottom: 8 }}>Live agent log</h3>
-                <div className="log mono">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <h3 style={{ fontSize: 13, margin: 0, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Live Agent Log
+                  </h3>
+                  <span style={{ fontSize: 11, color: 'var(--mut)' }}>
+                    {s.logs.length ? `${s.logs.length} events` : 'Idle'}
+                  </span>
+                </div>
+
+                <div className="log mono" style={{ maxHeight: 180, overflowY: 'auto' }}>
                   {s.logs.length ? (
-                    s.logs.map((l, i) => (
-                      <div key={i}>
-                        <span style={{ color: 'var(--mut)' }}>{l.t}</span>{' '}
-                        <span style={{ color: /fail/.test(l.type) ? 'var(--red)' : 'var(--cy)' }}>
-                          {l.type}
-                        </span>{' '}
-                        {l.msg}
-                      </div>
-                    ))
+                    s.logs.map((l, i) => {
+                      const isFail = /fail/.test(l.type);
+                      const color = isFail ? 'var(--red)' : 'var(--cy)';
+
+                      return (
+                        <div key={i} style={{ padding: '2px 0', fontSize: 12 }}>
+                          <span style={{ color: 'var(--mut)' }}>{l.t}</span>{' '}
+                          <span style={{ color, fontWeight: 600 }}>{l.type}</span>{' '}
+                          <span style={{ color: '#d8e6f2' }}>{l.msg}</span>
+                        </div>
+                      );
+                    })
                   ) : (
-                    <div className="empty">No events yet. Press Inject fault.</div>
+                    <div className="empty" style={{ padding: 14 }}>
+                      No events yet. Click <b>"Inject fault & heal"</b> or <b>"Analyze codebase"</b>.
+                    </div>
                   )}
                 </div>
               </div>
